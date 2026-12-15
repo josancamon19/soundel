@@ -38,7 +38,7 @@ use crate::session::{Session, SessionOpts, TimerSpec};
     name = "soundel",
     version,
     about = "Generative focus soundscapes in your terminal. Offline, endless, no account.",
-    after_help = "Examples:\n  soundel                      Focus until you press q\n  soundel focus --timer        Pomodoro: 25 min focus / 5 min break, with chimes\n  soundel study --for 1h       Lo-fi beats for an hour, then fade out\n  soundel noise --color brown  Brown noise\n  soundel render focus --for 10m -o focus.wav",
+    after_help = "Examples:\n  soundel                      Focus until you press q\n  soundel focus --timer        Pomodoro: 25 min focus / 5 min break, with chimes\n  soundel reading              Quieter lead, press r to switch to Focus\n  soundel study --for 1h       Lo-fi beats for an hour, then fade out\n  soundel noise --color brown  Brown noise\n  soundel render focus --for 10m -o focus.wav",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
@@ -52,6 +52,8 @@ struct Cli {
 enum Cmd {
     /// Focus (default): pentatonic pulse that adapts to the time of day
     Focus(PlayOpts),
+    /// Focus with a softer lead and no counter-melody
+    Reading(PlayOpts),
     /// Lo-fi beats for studying (~80 BPM, swung, minor key)
     Study(PlayOpts),
     /// Minimal techno for deep work (~122 BPM)
@@ -102,7 +104,7 @@ struct PlayOpts {
     /// Use this hour of the day (0-23) instead of the local time
     #[arg(long, value_name = "0-23")]
     hour: Option<u32>,
-    /// Resting heart rate; Focus plays at twice it (60 → 120 BPM)
+    /// Focus and Reading play at twice your resting heart rate (60 → 120 BPM)
     #[arg(long, value_name = "BPM")]
     heart_rate: Option<f32>,
     /// Exact tempo (overrides --heart-rate)
@@ -176,6 +178,7 @@ fn run() -> Result<()> {
     match cli.command {
         None => play(Mode::Focus, cli.opts),
         Some(Cmd::Focus(o)) => play(Mode::Focus, o),
+        Some(Cmd::Reading(o)) => play(Mode::Reading, o),
         Some(Cmd::Study(o)) => play(Mode::Study, o),
         Some(Cmd::Deep(o)) => play(Mode::Deep, o),
         Some(Cmd::Noise(o)) => play(Mode::Noise, o),
@@ -236,7 +239,7 @@ fn build_session(mode: Mode, o: &PlayOpts, sr: f32) -> Result<Session> {
     });
     let x = o.structure.unwrap_or_else(|| if mode == Mode::Noise { o.color.position().unwrap_or(0.5) } else { 0.5 });
     let bpm = match mode {
-        Mode::Focus | Mode::Relax => o.bpm.or(o.heart_rate.map(|hr| (hr * 2.0).clamp(96.0, 150.0))),
+        Mode::Focus | Mode::Reading | Mode::Relax => o.bpm.or(o.heart_rate.map(|hr| (hr * 2.0).clamp(96.0, 150.0))),
         _ => o.bpm,
     };
     let p = ModeParams { sr, seed, hour, x, y: o.intensity, bpm, color: o.color, freq: o.freq, beat: o.beat };
@@ -248,7 +251,8 @@ fn build_session(mode: Mode, o: &PlayOpts, sr: f32) -> Result<Session> {
         rounds: o.rounds,
     });
     let relax = timer.map(|_| {
-        let rp = ModeParams { seed: seed.wrapping_add(0x9E37_79B9), bpm: if mode == Mode::Focus { bpm } else { None }, ..p };
+        let break_bpm = if matches!(mode, Mode::Focus | Mode::Reading) { bpm } else { None };
+        let rp = ModeParams { seed: seed.wrapping_add(0x9E37_79B9), bpm: break_bpm, ..p };
         modes::build(Mode::Relax, &rp)
     });
     let opts = SessionOpts { sr, volume: o.volume, duration: o.duration, timer, x, y: o.intensity, chime_only: None };
@@ -324,4 +328,26 @@ fn chime(a: ChimeArgs) -> Result<()> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_supports_heart_rate_and_section_controls_across_timer_breaks() {
+        let command = "soundel render reading --heart-rate 65 --timer --work 0.15 --break 0.15";
+        let cli = Cli::try_parse_from(command.split_whitespace()).unwrap();
+        let Some(Cmd::Render(args)) = cli.command else { panic!("expected a render") };
+        let mut session = build_session(args.mode, &args.opts, 16_000.0).unwrap();
+        let mut st = Status::default();
+        for (seconds, mode) in [(1, "reading"), (13, "relax"), (10, "reading")] {
+            let n = seconds * 16_000;
+            session.render(&mut vec![0.0; n], &mut vec![0.0; n]);
+            session.fill_status(&mut st);
+            assert_eq!(st.mode, mode);
+            assert_eq!(st.bpm, 130.0);
+            assert!(st.has_sections());
+        }
+    }
 }

@@ -49,6 +49,7 @@ impl<T> History<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
     Focus,
+    Reading,
     Study,
     Deep,
     Noise,
@@ -72,14 +73,14 @@ pub struct ModeParams {
 
 pub fn build(mode: Mode, p: &ModeParams) -> Box<dyn Generator> {
     match mode {
-        Mode::Focus | Mode::Relax => Box::new(focus::Focus::new(focus::FocusParams {
+        Mode::Focus | Mode::Reading | Mode::Relax => Box::new(focus::Focus::new(focus::FocusParams {
             sr: p.sr,
             seed: p.seed,
             hour: p.hour,
             x: p.x,
             y: p.y,
             bpm: p.bpm.unwrap_or(120.0),
-            relax: mode == Mode::Relax,
+            mode,
         })),
         Mode::Study => Box::new(study::Study::new(p.sr, p.seed, p.hour, p.x, p.y, p.bpm)),
         Mode::Deep => Box::new(deep::Deep::new(p.sr, p.seed, p.hour, p.x, p.y, p.bpm)),
@@ -92,8 +93,6 @@ pub fn build(mode: Mode, p: &ModeParams) -> Box<dyn Generator> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const ALL: [Mode; 7] = [Mode::Focus, Mode::Study, Mode::Deep, Mode::Noise, Mode::Tones, Mode::Binaural, Mode::Relax];
 
     #[test]
     fn history_stops_at_the_oldest_kept_section_and_can_retrace_every_step() {
@@ -137,7 +136,7 @@ mod tests {
 
     #[test]
     fn every_mode_renders_finite_audio_at_a_sane_level() {
-        for mode in ALL {
+        for &mode in Mode::value_variants() {
             let (l, r) = render(mode, 3, 25);
             assert!(l.iter().chain(r.iter()).all(|v| v.is_finite()), "{mode:?} produced NaN/inf");
             let tail = &l[l.len() / 2..];
@@ -151,7 +150,7 @@ mod tests {
 
     #[test]
     fn every_mode_is_deterministic_for_a_seed() {
-        for mode in ALL {
+        for &mode in Mode::value_variants() {
             assert_eq!(render(mode, 11, 3), render(mode, 11, 3), "{mode:?}");
         }
     }

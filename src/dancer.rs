@@ -271,7 +271,7 @@ fn choose(st: &Status, b: &Beat) -> Move {
     if st.bpm <= 0.0 || st.groove < 0.15 {
         return Move::Sway;
     }
-    let set: &[Move] = match (st.mode, st.section) {
+    let set: &[Move] = match (st.arrangement(), st.section) {
         ("focus", "pulse") => &[Move::Bounce, Move::Pump, Move::Step],
         ("focus", "arpeggios") => &[Move::Roof, Move::Step, Move::Pump],
         ("focus", "groove") => &[Move::Disco, Move::Step, Move::Pump],

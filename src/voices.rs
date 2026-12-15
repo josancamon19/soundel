@@ -362,13 +362,14 @@ struct BellVoice {
 pub struct Bells {
     sr: f32,
     v: Vec<BellVoice>,
+    pub level: f32,
     /// Scales FM index: higher is brighter.
     pub bright: f32,
 }
 
 impl Bells {
     pub fn new(sr: f32, voices: usize) -> Self {
-        Bells { sr, v: vec![BellVoice::default(); voices], bright: 1.0 }
+        Bells { sr, v: vec![BellVoice::default(); voices], bright: 1.0, level: 1.0 }
     }
 
     pub fn play(&mut self, midi: f32, vel: f32, pan: f32, p: &BellParams, wait: u32) {
@@ -423,7 +424,7 @@ impl Bells {
             v.pm = wrap(v.pm + f * v.ratio / sr);
             let idx = v.index * bright * v.idx_env + 0.04;
             v.idx_env *= v.idx_mul;
-            let y = (TAU * v.pc + idx * sine(v.pm)).sin() * v.env.next() * v.vel;
+            let y = (TAU * v.pc + idx * sine(v.pm)).sin() * v.env.next() * v.vel * self.level;
             mix.add(y * v.gl, y * v.gr, rev, dly);
         }
     }
@@ -455,12 +456,13 @@ struct PluckVoice {
 pub struct Plucks {
     sr: f32,
     v: Vec<PluckVoice>,
+    pub level: f32,
     pub bright: f32,
 }
 
 impl Plucks {
     pub fn new(sr: f32, voices: usize) -> Self {
-        Plucks { sr, v: vec![PluckVoice::default(); voices], bright: 1.0 }
+        Plucks { sr, v: vec![PluckVoice::default(); voices], bright: 1.0, level: 1.0 }
     }
 
     pub fn play(&mut self, midi: f32, vel: f32, pan: f32, decay: f32, wait: u32) {
@@ -521,7 +523,7 @@ impl Plucks {
             if v.att < 1.0 {
                 v.att = (v.att + 1.0 / (0.002 * sr)).min(1.0);
             }
-            let y = v.f.lp(osc) * v.amp * v.att * v.vel;
+            let y = v.f.lp(osc) * v.amp * v.att * v.vel * self.level;
             v.amp *= v.amul;
             if v.amp < 1e-4 {
                 v.on = false;

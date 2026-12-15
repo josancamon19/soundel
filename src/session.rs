@@ -17,6 +17,7 @@ pub enum Command {
     Play,
     Pause,
     TogglePause,
+    ToggleReading,
     Skip(Direction),
     Quit,
 }
@@ -215,6 +216,11 @@ impl Session {
             Command::Play => self.set_paused(false),
             Command::Pause => self.set_paused(true),
             Command::TogglePause => self.set_paused(!self.paused),
+            Command::ToggleReading => {
+                if self.blend.value <= 0.5 {
+                    self.main.toggle_reading();
+                }
+            }
             Command::Skip(direction) => {
                 if self.blend.value > 0.5 {
                     if let Some(r) = self.relax.as_mut() {
@@ -391,6 +397,30 @@ mod tests {
             chime_only: None,
         };
         Session::new(opts, modes::build(Mode::Focus, &params()), Some(modes::build(Mode::Relax, &params())))
+    }
+
+    #[test]
+    fn switching_to_reading_keeps_position_and_pause_state() {
+        let mut s = timed_session();
+        run(&mut s, 1.0);
+        s.command(Command::Pause);
+        run(&mut s, 1.0);
+        let mut before = Status::default();
+        s.fill_status(&mut before);
+        s.command(Command::ToggleReading);
+        let mut after = Status::default();
+        s.fill_status(&mut after);
+        assert_eq!(after.mode, "reading");
+        assert!(after.paused);
+        assert_eq!(before.timer, after.timer);
+        assert_eq!(before.beats, after.beats);
+        assert_eq!(before.root, after.root);
+        s.command(Command::Play);
+        run(&mut s, 1.0);
+        s.command(Command::ToggleReading);
+        s.fill_status(&mut after);
+        assert_eq!(after.mode, "focus");
+        assert!((after.beats - before.beats - 2.0).abs() < 1e-6);
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //!   ~45 minutes go half-time.
 //! - Dark, warm and wide; Easy ↔ Intense moves the tilt between ≈ −17 and −6 dB/oct.
 
-use super::History;
+use super::{History, Mode};
 use crate::dsp::fx::PingPong;
 use crate::dsp::reverb::Reverb;
 use crate::dsp::*;
@@ -294,14 +294,14 @@ pub struct FocusParams {
     pub x: f32,
     pub y: f32,
     pub bpm: f32,
-    /// Beatless, slower and softer variant (Pomodoro breaks, `soundel relax`).
-    pub relax: bool,
+    pub mode: Mode,
 }
 
 pub struct Focus {
     sr: f32,
     rng: Rng,
-    relax: bool,
+    mode: Mode,
+    reading: Ramp,
     start_hour: f32,
     energy: f32,
     bpm: f32,
@@ -322,7 +322,7 @@ pub struct Focus {
     drum_gain: Ramp,
     master: Ramp,
     trim: Smooth,
-    scale: Vec<i32>,
+    drift_notes: Vec<i32>,
     drift_wait: i64,
     history: History<Section>,
     kick: Kick,
@@ -348,13 +348,15 @@ pub struct Focus {
 impl Focus {
     pub fn new(p: FocusParams) -> Self {
         let sr = p.sr;
+        let relax = p.mode == Mode::Relax;
         let mut rng = Rng::new(p.seed);
         let seed32 = rng.next_u64() as u32;
         let step_len = sr as f64 * 60.0 / p.bpm as f64 / 4.0;
         let ctrl_rate = sr / CTRL as f32;
         let mut f = Focus {
             sr,
-            relax: p.relax,
+            mode: p.mode,
+            reading: Ramp::new(if p.mode == Mode::Reading { 1.0 } else { 0.0 }),
             start_hour: p.hour,
             energy: circadian_energy(p.hour),
             bpm: p.bpm,
@@ -375,7 +377,7 @@ impl Focus {
             drum_gain: Ramp::new(0.0),
             master: Ramp::new(0.0),
             trim: Smooth::new(1.0, 20.0, ctrl_rate),
-            scale: music::scale_notes(0, &PENTA, 48, 72),
+            drift_notes: music::scale_notes(0, &PENTA, 48, 71),
             drift_wait: (sr * rng.range(40.0, 90.0)) as i64,
             history: History::new(),
             kick: Kick::new(sr, seed32 | 1),
@@ -388,9 +390,9 @@ impl Focus {
             clap: Clap::new(sr, seed32.rotate_left(13)),
             bass: Bass::new(sr),
             air: Air::new(sr, seed32.rotate_left(19) | 1, 5200.0),
-            reverb: Reverb::new(sr, if p.relax { 3.4 } else { 2.0 }, 1.0, 5200.0),
+            reverb: Reverb::new(sr, if relax { 3.4 } else { 2.0 }, 1.0, 5200.0),
             delay: PingPong::new(sr, 2.0),
-            rev_wet: if p.relax { 0.6 } else { 0.55 },
+            rev_wet: if relax { 0.6 } else { 0.55 },
             tilt: [Biquad::default(); 2],
             lp: [Svf::default(); 2],
             dc: [DcBlock::default(); 2],
@@ -400,14 +402,17 @@ impl Focus {
         };
         f.delay.set_time(0.75 * 60.0 / p.bpm);
         f.delay.feedback = 0.3;
-        f.pads.attack = if p.relax { 6.0 } else { 4.0 };
-        f.pads.release = if p.relax { 2.2 } else { 1.4 };
+        f.pads.attack = if relax { 6.0 } else { 4.0 };
+        f.pads.release = if relax { 2.2 } else { 1.4 };
         f.sub.level.snap(SUB_GAIN);
         f.bass.grit = 0.3;
         f.master.go(1.0, 6.0, sr);
         let s = f.plan_section();
         f.apply_section(s);
         f.control();
+        // The first chord already fades in through its attack and the master ramp.
+        // Start at the calibrated gain instead of smoothing down from unity.
+        f.pads.level.snap(f.pads.level.target);
         f
     }
 
@@ -417,7 +422,7 @@ impl Focus {
         let e = self.energy;
         let first = self.sec_index == 0;
         let prev = self.sec;
-        let relax = self.relax;
+        let relax = self.mode == Mode::Relax;
         let sustain = self.phase == Phase::Sustain;
         let bar_secs = 4.0 * 60.0 / self.bpm;
         let r = &mut self.rng;
@@ -506,7 +511,9 @@ impl Focus {
         self.breath = breath;
 
         let mut voicing = [0i32; 6];
-        let nv = music::pad_voicing(r, root, &self.scale, &mut voicing);
+        // A different number of chord candidates shouldn't reshuffle the rhythm.
+        let mut chord_rng = Rng::new(r.next_u64());
+        let nv = music::pad_voicing(&mut chord_rng, root, &PENTA, &mut voicing);
         let mut mel_table = [0i32; 16];
         let n_mel = chord_table(&voicing[..nv], 67, 91, &mut mel_table);
         let mut counter_table = [0i32; 16];
@@ -559,7 +566,8 @@ impl Focus {
             counter_on,
             counter,
             pad_cut,
-            pad_level,
+            // Share the pad's power across the voices, including octave doublings.
+            pad_level: pad_level / (nv as f32).sqrt(),
             break_end,
             voicing,
             nv,
@@ -728,13 +736,10 @@ impl Focus {
         }
         let i = self.rng.int(1, n as i32 - 1) as usize;
         let cur = self.sec.voicing[i];
-        let Some(pos) = self.scale.iter().position(|&m| m == cur) else { return };
+        let Some(pos) = self.drift_notes.iter().position(|&m| m == cur) else { return };
         let np = if self.rng.chance(0.5) { pos + 1 } else { pos.wrapping_sub(1) };
-        if np >= self.scale.len() {
-            return;
-        }
-        let cand = self.scale[np];
-        if cand <= self.sec.voicing[0] || cand > 71 {
+        let Some(&cand) = self.drift_notes.get(np) else { return };
+        if cand <= self.sec.voicing[0] {
             return;
         }
         if (0..n).any(|j| j != i && (self.sec.voicing[j] - cand).abs() < 2) {
@@ -755,7 +760,7 @@ impl Focus {
         self.trim.next();
         let e = self.energy;
         let sr = self.sr;
-        if !self.drums_started && !self.relax && self.t as f32 > 5.0 * sr {
+        if !self.drums_started && self.mode != Mode::Relax && self.t as f32 > 5.0 * sr {
             self.drums_started = true;
             self.drum_gain.go(1.0, 38.0, sr / CTRL as f32);
         }
@@ -765,7 +770,7 @@ impl Focus {
         self.pads.cutoff.set(cut);
         self.pads.level.set(self.sec.pad_level * PAD_GAIN);
         self.pads.width = 1.15 - 0.35 * x;
-        self.pads.soft = if self.relax { 0.8 } else { 0.65 - 0.2 * y };
+        self.pads.soft = if self.mode == Mode::Relax { 0.8 } else { 0.65 - 0.2 * y };
         self.mel.bright = 0.75 + 0.8 * y;
         self.counter.bright = 0.5 + 0.6 * y;
         self.plucks.bright = 0.5 + 0.8 * y;
@@ -821,6 +826,12 @@ impl Focus {
         let (bl, br) = self.bass.tick();
         mix.add(bl * duck, br * duck, 0.03, 0.0);
         self.pads.tick(&mut mix, 0.55);
+        // Keep both lines advancing so switching mixes never restarts a phrase.
+        // Scale before the effect sends so the existing tails can decay naturally.
+        let reading = self.reading.next();
+        self.mel.level = 1.0 + reading * (db(-6.0) - 1.0);
+        self.plucks.level = self.mel.level;
+        self.counter.level = 1.0 - reading;
         self.mel.tick(1.0, &mut mix, 0.4, 0.25);
         self.counter.tick(1.0, &mut mix, 0.55, 0.2);
         self.plucks.tick(&mut mix, 0.3, 0.25);
@@ -858,13 +869,27 @@ impl Generator for Focus {
         self.history.pending = Some(direction);
     }
 
+    fn toggle_reading(&mut self) {
+        let (mode, level) = match self.mode {
+            Mode::Focus => (Mode::Reading, 1.0),
+            Mode::Reading => (Mode::Focus, 0.0),
+            _ => return,
+        };
+        self.mode = mode;
+        self.reading.go(level, 0.45, self.sr);
+    }
+
     fn status(&self, st: &mut Status) {
-        st.mode = if self.relax { "relax" } else { "focus" };
+        st.mode = match self.mode {
+            Mode::Relax => "relax",
+            Mode::Reading => "reading",
+            _ => "focus",
+        };
         st.key = "C pentatonic";
         st.root = music::name(self.sec.root);
         st.section = self.sec.kind.name();
         st.beat = self.sec.kick.name();
-        st.phase = match (self.relax, self.phase) {
+        st.phase = match (self.mode == Mode::Relax, self.phase) {
             (true, _) => "resting",
             (_, Phase::Settle) => "settling in",
             (_, Phase::Flow) => "in flow",
@@ -892,7 +917,8 @@ mod tests {
     use super::*;
 
     fn focus(hour: f32, x: f32, relax: bool, seed: u64) -> Focus {
-        Focus::new(FocusParams { sr: 16_000.0, seed, hour, x, y: 0.5, bpm: 120.0, relax })
+        let mode = if relax { Mode::Relax } else { Mode::Focus };
+        Focus::new(FocusParams { sr: 16_000.0, seed, hour, x, y: 0.5, bpm: 120.0, mode })
     }
 
     fn beat_of(f: &Focus) -> &'static str {
@@ -966,6 +992,87 @@ mod tests {
         let peak = al.iter().chain(ar.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
         assert!(al.iter().all(|v| v.is_finite()));
         assert!(peak > 0.01 && peak < 1.5, "peak {peak}");
+    }
+
+    #[test]
+    fn pad_and_melody_tables_include_chord_tones_beyond_the_root() {
+        for relax in [false, true] {
+            for seed in 0..16 {
+                let mut f = focus(12.0, 0.5, relax, seed);
+                for _ in 0..8 {
+                    let s = f.sec;
+                    assert!((3..=5).contains(&s.nv), "expected 3–5 pad voices, got {}", s.nv);
+                    for notes in [&s.voicing[..s.nv], &s.mel_table[..s.n_mel], &s.counter_table[..s.n_counter]] {
+                        assert!(notes.iter().all(|m| PENTA.contains(&m.rem_euclid(12))));
+                        assert!(notes.iter().any(|m| m.rem_euclid(12) != s.root), "root {} only: {notes:?}", s.root);
+                    }
+                    let next = f.plan_section();
+                    f.apply_section(next);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn additional_pad_voices_share_the_opening_sections_power() {
+        for seed in 0..12 {
+            let f = focus(12.0, 0.5, false, seed);
+            for gain in [f.pads.level.value, f.pads.level.target] {
+                let power = gain.powi(2) * f.sec.nv as f32;
+                assert!((power - PAD_GAIN.powi(2)).abs() < 1e-6, "opening power {power}");
+            }
+        }
+    }
+
+    #[test]
+    fn reading_keeps_the_backing_and_softens_both_kinds_of_lead() {
+        // Subtract the same seeded backing to measure the actual dry and wet
+        // contribution of one line at a time, including echo and reverb.
+        let render = |mode: Mode, lead: bool, arps: bool, counter: bool| {
+            let mut f = Focus::new(FocusParams { sr: 16_000.0, seed: 7, hour: 12.0, x: 0.5, y: 0.5, bpm: 120.0, mode });
+            f.sec.arps = arps;
+            if !lead {
+                f.sec.mel.fill(None);
+            }
+            f.sec.counter_on = counter;
+            let mut l = vec![0.0; 8 * 16_000];
+            let mut r = vec![0.0; l.len()];
+            f.render(&mut l, &mut r);
+            l.extend(r);
+            l
+        };
+        let backing = render(Mode::Focus, false, false, false);
+        let power = |audio: &[f32]| audio.iter().zip(&backing).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>();
+        for arps in [false, true] {
+            let full = power(&render(Mode::Focus, true, arps, false));
+            let soft = power(&render(Mode::Reading, true, arps, false));
+            let change_db = 10.0 * (soft / full).log10();
+            assert!((change_db + 6.0).abs() < 0.01, "arps {arps}, lead changed by {change_db} dB");
+        }
+        assert!(power(&render(Mode::Focus, false, false, true)) > 1.0);
+        assert_eq!(power(&render(Mode::Reading, false, false, true)), 0.0);
+    }
+
+    #[test]
+    fn switching_mixes_fades_the_playing_notes_and_preserves_the_next_section() {
+        let mut a = focus(12.0, 0.5, false, 20);
+        let mut b = focus(12.0, 0.5, false, 20);
+        a.toggle_reading();
+        run(&mut a, 0.1);
+        assert!(a.counter.level > 0.0 && a.counter.level < 1.0);
+        run(&mut a, 0.9);
+        assert_eq!(a.counter.level, 0.0);
+        run(&mut b, 1.0);
+        for f in [&mut a, &mut b] {
+            f.skip(Direction::Next);
+            run(f, 2.0);
+        }
+        assert_eq!(a.sec.voicing, b.sec.voicing);
+        assert_eq!(a.sec.mel, b.sec.mel);
+        assert_eq!(a.sec.drums.kick, b.sec.drums.kick);
+        a.toggle_reading();
+        run(&mut a, 1.0);
+        assert_eq!(a.counter.level, 1.0);
     }
 
     #[test]

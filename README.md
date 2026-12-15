@@ -18,6 +18,7 @@ cargo install --path . --root ~/.local    # puts `soundel` in ~/.local/bin
 soundel                        # Focus, until you press q
 soundel focus --timer          # Pomodoro: 25 min focus, 5 min break, long break after 4
 soundel focus --for 90m        # fades out after 90 minutes
+soundel reading                # same pulse as Focus, less melody
 soundel study                  # lo-fi beats
 soundel deep                   # minimal techno
 soundel noise --color brown    # deep, brown, pink, grey, white, blue, violet, green
@@ -37,13 +38,35 @@ While playing:
 | ↑ ↓ | Easy ↔ Intense (noise: still ↔ moving) |
 | + − | volume |
 | space or p | pause or resume |
+| r | switch between Focus and Reading |
 | b | previous section |
 | n | next section |
 | q | quit (fades out) |
 
 Useful options: `-x`/`-y` set the tunepad (0–1), `--hour` pretends it's another time of day,
-`--heart-rate 66` sets Focus to twice your resting heart rate, `--seed` reproduces a session,
+`--heart-rate 66` sets Focus or Reading to twice your resting heart rate, `--seed` reproduces a session,
 `--work/--break/--long-break/--rounds` shape the timer. `soundel --help` lists everything.
+
+## Reading
+
+Run `soundel reading` or press **r** during Focus. The lead and arpeggios fade down 6 dB
+and the counter-melody fades out. The chords, bass, drums and timer keep going. Press
+**r** again to bring the full mix back. Timer breaks still play Relax.
+
+To compare the same passage, use the same seed and hour for both renders.
+
+```sh
+soundel render focus   --seed 1 --hour 12 --for 2m -o focus.wav
+soundel render reading --seed 1 --hour 12 --for 2m -o reading.wav
+```
+
+## Noise
+
+Use ← and → to move from Deep through Brown, Pink, Grey and White to Blue.
+Green and Violet are separate choices with `--color`. At startup Soundel uses
+[K-weighted power](https://www.itu.int/rec/R-REC-BS.1770/en) to match the colors to Deep
+at your sample rate. It also measures how much neighboring colors overlap, so the
+volume stays steadier between them. The ↑ and ↓ keys still control the slow swells.
 
 ## AirPods on macOS
 
@@ -57,7 +80,7 @@ or your Mac's media keys.
 | Twice | Move to the next section on the next bar |
 | Three times | Return to the previous section on the next bar |
 
-Focus and Relax recall arrangements, Study recalls chord progressions, and Deep recalls
+Focus, Reading and Relax recall arrangements, Study recalls chord progressions, and Deep recalls
 rhythms. Noise, Tones and Binaural play continuously and only offer playback controls.
 
 Pausing fades to silence and holds the music, Pomodoro timer and `--for` countdown.
@@ -115,6 +138,9 @@ a full 90-minute session), then rebuilt as a generative engine:
 - **Blended, not catchy.** Melody notes rise only a few dB above the pads instead of popping out.
 - **Key:** C major pentatonic for the whole session. The sub-bass root rotates through
   G, D, C and A, each held for 2–10 minutes.
+- **Harmony** uses three to five pad voices in Focus, Reading and Relax. The melody draws
+  from the section's chord tones, and a single pad voice can drift to a neighboring
+  scale note. More voices share the same power so a fuller chord stays balanced.
 - **Pulse:** a clean sine kick with a pitch drop (160 → 55 Hz) at 120 BPM, twice a 60 bpm
   resting heart rate. The beat never fully disappears; sparse sections keep a loose kick.
 - **Getting into flow:** pads and the root start immediately; the beat fades in over ~40 s;

@@ -44,7 +44,7 @@ enum Scene {
 }
 
 fn scene(st: &Status) -> Scene {
-    match (st.mode, st.section) {
+    match (st.arrangement(), st.section) {
         ("focus", "pulse" | "arpeggios") | ("study", "beat") => Scene::Grid,
         ("focus", "groove") | ("deep", _) => Scene::Rings,
         _ => Scene::Waves,
@@ -128,7 +128,7 @@ impl Visuals {
                 beats = pos;
             }
             // Deep's groove and breakdown share a scene but have different pulse trains.
-            if prev.mode != st.mode || (prev.section != st.section && st.mode != "noise") {
+            if prev.arrangement() != st.arrangement() || (prev.section != st.section && st.mode != "noise") {
                 self.leaving = Some((prev, pos + run * prev.bpm as f64 / 60.0, self.clock));
             }
             // Ease the tunepad, including color changes across the pink/red seam.

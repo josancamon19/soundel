@@ -37,13 +37,13 @@ pub fn bass_midi(pc: i32) -> i32 {
 
 /// Open pentatonic pad voicing over `root` within C3..B4: root, fifth (when in scale), then
 /// 2–3 more scale tones with no clusters tighter than a whole step. Returns the voice count.
-pub fn pad_voicing(rng: &mut Rng, root: i32, scale: &[i32], out: &mut [i32; 6]) -> usize {
+pub fn pad_voicing(rng: &mut Rng, root: i32, pitch_classes: &[i32], out: &mut [i32; 6]) -> usize {
     let pc = root.rem_euclid(12);
     let r0 = 48 + pc;
     let mut n = 0;
     out[n] = r0;
     n += 1;
-    if scale.contains(&((pc + 7) % 12)) {
+    if pitch_classes.contains(&((pc + 7) % 12)) {
         out[n] = r0 + 7;
         n += 1;
     }
@@ -51,7 +51,7 @@ pub fn pad_voicing(rng: &mut Rng, root: i32, scale: &[i32], out: &mut [i32; 6]) 
     let mut cands = [0i32; 24];
     let mut nc = 0;
     for m in (r0 + 3)..=71 {
-        if scale.contains(&m.rem_euclid(12)) && nc < cands.len() {
+        if pitch_classes.contains(&m.rem_euclid(12)) && nc < cands.len() {
             cands[nc] = m;
             nc += 1;
         }

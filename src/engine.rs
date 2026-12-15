@@ -15,6 +15,8 @@ pub trait Generator: Send {
     fn tune(&mut self, _x: f32, _y: f32) {}
     /// Change arrangements at the next bar line for modes with sections.
     fn skip(&mut self, _direction: Direction) {}
+    /// Switch between the Focus and Reading mixes without changing the arrangement.
+    fn toggle_reading(&mut self) {}
     fn status(&self, st: &mut Status);
 }
 
@@ -57,8 +59,17 @@ pub struct Status {
 }
 
 impl Status {
+    /// Reading shares the current Focus arrangement, including its visuals and controls.
+    pub fn arrangement(&self) -> &'static str {
+        if self.mode == "reading" {
+            "focus"
+        } else {
+            self.mode
+        }
+    }
+
     pub fn has_sections(&self) -> bool {
-        matches!(self.mode, "focus" | "relax" | "study" | "deep")
+        matches!(self.arrangement(), "focus" | "relax" | "study" | "deep")
     }
 }
 

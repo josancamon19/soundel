@@ -241,6 +241,7 @@ pub struct Svf {
 pub struct SvfOut {
     pub lp: f32,
     pub bp: f32,
+    pub hp: f32,
 }
 
 impl Svf {
@@ -265,7 +266,7 @@ impl Svf {
         let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
         self.ic1 = 2.0 * v1 - self.ic1;
         self.ic2 = 2.0 * v2 - self.ic2;
-        SvfOut { lp: v2, bp: v1 }
+        SvfOut { lp: v2, bp: v1, hp: v0 - self.k * v1 - v2 }
     }
     #[inline]
     pub fn lp(&mut self, x: f32) -> f32 {

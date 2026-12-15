@@ -104,7 +104,10 @@ pub fn interactive(
                     }
                     KeyCode::Media(MediaKeyCode::Play) => Some(Command::Play),
                     KeyCode::Media(MediaKeyCode::Pause | MediaKeyCode::Stop) => Some(Command::Pause),
-                    KeyCode::Char('n') | KeyCode::Media(MediaKeyCode::TrackNext) => Some(Command::Skip(Direction::Next)),
+                    KeyCode::Char('r') if k.kind == KeyEventKind::Press => Some(Command::ToggleReading),
+                    KeyCode::Char('n') | KeyCode::Media(MediaKeyCode::TrackNext) => {
+                        Some(Command::Skip(Direction::Next))
+                    }
                     KeyCode::Char('b') | KeyCode::Media(MediaKeyCode::TrackPrevious) => {
                         Some(Command::Skip(Direction::Previous))
                     }
@@ -318,54 +321,86 @@ fn panel(st: &Status, cols: usize) -> Vec<(String, Weight)> {
     if st.value > 0.0 {
         head += &format!(" · {:.0} {}", st.value, st.value_unit);
     }
-    if !st.key.is_empty() {
+    // Reserve the clock and the section name before adding longer descriptions.
+    let time = clock(st.elapsed);
+    let room = cols.saturating_sub(head.chars().count() + time.len() + 1);
+    let section_width = if st.section.is_empty() { 0 } else { 3 + st.section.chars().count() };
+    let root_width = if st.root.is_empty() { 0 } else { 8 + st.root.chars().count() };
+    let show_key = !st.key.is_empty() && 3 + st.key.chars().count() + root_width + section_width <= room;
+    if show_key {
         head += &format!(" · {}", st.key);
     }
-    if !st.root.is_empty() {
-        head += &format!(", root {}", st.root);
+    if !st.root.is_empty() && root_width + section_width <= room {
+        head += if show_key { ", root " } else { " · root " };
+        head += st.root;
     }
-    if !st.section.is_empty() {
+    if !st.section.is_empty() && section_width <= room {
         head += &format!(" · {}", st.section);
     }
-    if !st.beat.is_empty() {
+    if !st.beat.is_empty() && head.chars().count() + 3 + st.beat.chars().count() + time.len() < cols {
         head += &format!(" · {}", st.beat);
     }
-    let time = clock(st.elapsed);
-    let pad = cols.saturating_sub(head.chars().count() + time.len()).max(3);
+    let pad = cols.saturating_sub(head.chars().count() + time.len()).max(1);
     head += &" ".repeat(pad);
     head += &time;
 
-    let tune = format!(
-        "   {} {} {}    {} {} {}    vol {}",
-        st.x_labels.0,
-        slider(st.x),
-        st.x_labels.1,
-        st.y_labels.0,
-        slider(st.y),
-        st.y_labels.1,
-        volume(st.volume)
-    );
+    let (x, y) = (slider(st.x), slider(st.y));
+    let tune = if cols < 52 {
+        format!("   ←→ {x}  ↑↓ {y}  {:>3.0}%", st.volume * 100.0)
+    } else if cols < 76 {
+        format!("   ←→ {x}  ↑↓ {y}  vol {}", volume(st.volume))
+    } else {
+        format!(
+            "   {} {x} {}  {} {y} {}  vol {}",
+            st.x_labels.0,
+            st.x_labels.1,
+            st.y_labels.0,
+            st.y_labels.1,
+            volume(st.volume)
+        )
+    };
 
     let mut info = vec![];
+    let compact = st.timer.is_some() && (cols < 75 || (st.paused && st.ends_in.is_some()));
     if st.paused {
         info.push("paused".into());
     }
-    if !st.phase.is_empty() {
+    if !compact && !st.phase.is_empty() {
         info.push(st.phase.to_string());
     }
     if let Some((phase, left, round, rounds)) = st.timer {
-        info.push(format!("timer: {phase}, {} left (round {round}/{rounds})", clock(left)));
+        info.push(if compact {
+            format!("{phase} {}", clock(left))
+        } else {
+            format!("timer: {phase}, {} left (round {round}/{rounds})", clock(left))
+        });
     }
     if let Some(e) = st.ends_in {
-        info.push(format!("ends in {}", clock(e)));
+        let label = if compact { "end" } else { "ends in" };
+        info.push(format!("{label} {}", clock(e)));
     }
     if st.ending {
         info.push("fading out".into());
     }
     let info = format!("   {}", info.join(" · "));
-    let action = if st.paused { "resume" } else { "pause" };
-    let skip = if st.has_sections() { "   b/n prev/next" } else { "" };
-    let help = format!("   ←→ ↑↓ tune   +/- volume   space {action}{skip}   q quit");
+    let play = match (cols, st.paused) {
+        (0..=45, _) => "space",
+        (_, true) => "space resume",
+        _ => "space pause",
+    };
+    let reading = match st.mode {
+        "focus" => " r reading",
+        "reading" => " r focus",
+        _ => "",
+    };
+    let help = if cols >= 75 {
+        let skip = if st.has_sections() { "   b/n prev/next" } else { "" };
+        let gap = if reading.is_empty() { "" } else { "  " };
+        format!("   ←→ ↑↓ tune   +/- vol   {play}{skip}{gap}{reading}   q quit")
+    } else {
+        let skip = if st.has_sections() { " b/n" } else { "" };
+        format!("   ←→ ↑↓ +/- {play}{skip}{reading} q quit")
+    };
     vec![(head, Weight::Bold), (tune, Weight::Normal), (info, Weight::Normal), (help, Weight::Dim)]
 }
 
@@ -416,6 +451,48 @@ mod tests {
             st.mode = mode;
             assert!(!panel(&st, 76)[3].0.contains("b/n"));
         }
+    }
+
+    #[test]
+    fn reading_fits_beside_the_dancer_without_losing_the_clock_or_volume() {
+        let st = Status {
+            mode: "reading",
+            bpm: 120.0,
+            key: "C pentatonic",
+            root: "G",
+            section: "arpeggios",
+            beat: "four on the floor",
+            phase: "in flow",
+            elapsed: 325.0,
+            timer: Some(("focus", 600.0, 2, 4)),
+            ends_in: Some(1200.0),
+            paused: true,
+            ..Status::default()
+        };
+        for cols in [39, 54, 76] {
+            let p = panel(&st, cols);
+            for (line, _) in &p {
+                assert!(line.chars().count() <= cols, "{cols} columns: {line}");
+            }
+            assert!(p[0].0.contains("READING") && p[0].0.ends_with("05:25"));
+            assert!(p[1].0.ends_with("80%"));
+            assert!(p[2].0.contains("paused") && p[2].0.contains("10:00") && p[2].0.contains("20:00"));
+        }
+    }
+
+    #[test]
+    fn reading_shortcut_is_only_offered_for_focus_and_reading() {
+        for (mode, key) in [("focus", "r reading"), ("reading", "r focus")] {
+            let st = Status { mode, ..Status::default() };
+            for cols in [39, 54, 76] {
+                let help = &panel(&st, cols)[3].0;
+                assert!(help.contains(key));
+                assert!(help.contains("q quit"));
+                assert!(help.chars().count() <= cols, "{cols} columns: {help}");
+            }
+        }
+        let st = Status { mode: "relax", ..Status::default() };
+        assert!(!panel(&st, 76)[3].0.contains("r reading"));
     }
 
     #[test]
