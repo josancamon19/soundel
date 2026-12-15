@@ -327,7 +327,7 @@ fn pose(m: Move, b: &Beat, t: f64) -> Pose {
         Move::Idle => {}
         Move::Wave => {
             let wave = 0.5 + 0.5 * (TAU * 1.7 * t).sin();
-            p.arms = (Arm::HIP, Arm((2, -2), (2, -5)).toward(Arm((3, -2), (5, -4)), wave));
+            p.arms = (Arm::HIP, Arm((3, -2), (3, -5)).toward(Arm((3, -2), (6, -4)), wave));
             p.lean = -1;
         }
         Move::Sway => {
@@ -534,16 +534,33 @@ fn draw(p: &Pose) -> Canvas {
     c
 }
 
+/// Wave hello once as the panel opens. Keep stepping in time underneath the gesture.
+fn panel_pose(m: Move, b: &Beat, t: f64) -> Pose {
+    let mut p = pose(m, b, t);
+    if (0.0..1.6).contains(&t) && !matches!(m, Move::Idle | Move::Wave) {
+        let hello = pose(Move::Wave, b, t);
+        let reach = ease(t / 0.32) * ease((1.6 - t) / 0.4);
+        p.arms = (p.arms.0.toward(hello.arms.0, reach), p.arms.1.sweep(hello.arms.1, reach));
+        if reach >= 0.5 {
+            p.lean = hello.lean;
+        }
+        if t < 1.4 {
+            p.eyes_closed = false;
+        }
+    }
+    p
+}
+
 /// Her pose and colors for what's being heard: `beats` is the beat position now, `t` seconds
 /// since the panel opened (the clock for blinking and for swaying without a beat).
 fn figure(st: &Status, beats: f64, t: f64) -> (Canvas, Look) {
     let pos = if st.bpm > 0.0 { beats } else { t };
     let b = Beat::new(st, pos);
     let m = choose(st, &b);
-    let mut p = pose(m, &b, t);
+    let mut p = panel_pose(m, &b, t);
     // Hair trails behind sideways moves for a moment.
     let earlier = Beat::new(st, pos - 0.15);
-    let q = pose(choose(st, &earlier), &earlier, t - 0.1);
+    let q = panel_pose(choose(st, &earlier), &earlier, t - 0.1);
     p.swing = (p.x + p.lean - q.x - q.lean).signum();
     if m != Move::Idle && blinking(t) {
         p.eyes_closed = true;
@@ -650,6 +667,23 @@ mod tests {
                 lifted |= moving.1 > 0;
             }
             assert!(lifted);
+        }
+    }
+
+    #[test]
+    fn a_short_hello_returns_to_the_music() {
+        for st in [Status::default(), focus()] {
+            let opening = |t: f64| figure(&st, t * 2.0, t).0;
+            let hand = |t| {
+                let c = opening(t);
+                (0..9).find_map(|y| (CX + 5..W as i32).rev().find(|&x| c.get(x, y) == Ink::Skin))
+            };
+            assert_eq!(hand(0.0), None);
+            assert!(matches!((hand(0.45), hand(0.75)), (Some(a), Some(b)) if b > a));
+            assert_eq!(hand(1.7), None);
+            for i in 0..=120 {
+                assert_eq!(opening(i as f64 / 60.0).clipped, 0);
+            }
         }
     }
 

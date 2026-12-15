@@ -48,11 +48,11 @@ Useful options: `-x`/`-y` set the tunepad (0–1), `--hour` pretends it's anothe
 
 [Claudia](https://claudia.gallery/), the pop singer from the music videos made with Claude, dances
 next to the panel in her desktop-dancer look: black bob with one clay-orange streak, star clip,
-holographic silver dress, white platform boots. She shifts her weight on the kick and starts
-reaching just before a snap so her hand lands on the beat. Every eight bars she hops into a new
-move, cycling through a bounce, pump, step-touch, roof raise, disco point or a lo-fi nod in
-`study`. With no beat she sways with her eyes closed. She stands still when paused and waves
-when you quit.
+holographic silver dress, white platform boots. She waves hello as playback starts, then
+shifts her weight on the kick. She starts reaching just before a snap so her hand lands on the
+beat. Every eight bars she hops into a new move, cycling through a bounce, pump, step-touch,
+roof raise, disco point or a lo-fi nod in `study`. With no beat she sways with her eyes closed.
+She stands still when paused and waves goodbye when you quit.
 
 She follows what reaches your ears, not what the engine is computing. Each status snapshot is
 stamped with the moment its audio will be heard, including the latency your output device reports
