@@ -10,25 +10,27 @@
 //! answers the snaps with her arms, changes moves every 8 bars with a pose on the last beat,
 //! sways when there is no beat and stands still when paused.
 
+use std::f64::consts::{PI, TAU};
+
 use crate::engine::Status;
+use crate::pixels::Rgb;
 
 /// Canvas size: one pixel per terminal column, two per row.
 pub const W: usize = 23;
 const H: usize = 26;
 pub const ROWS: usize = H / 2;
-const CX: i32 = 11;
+pub const CX: i32 = 11;
 const FLOOR: i32 = H as i32 - 1;
 /// Pixels from hip to sole when standing straight.
 const LEG: i32 = 11;
 /// Beats per move: she changes moves on 8-bar phrases, like the music's loops.
 const PHRASE: f64 = 32.0;
 
-type Rgb = (u8, u8, u8);
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ink {
     Clear,
     Hair,
+    Rim,
     Sheen,
     Clay,
     Star,
@@ -42,33 +44,35 @@ enum Ink {
     Fold,
     Holo(u8),
     Boot,
+    Seam,
     Sole,
 }
 
 const HOLO: [Rgb; 3] = [(246, 186, 230), (166, 232, 246), (204, 190, 252)];
 
-/// Front view of her head, 11 × 8. K hair, k sheen, O streak, * star clip, S skin, s shade,
+/// Front view of her head, 11 × 8. K hair, R rim, k sheen, O streak, * star clip, S skin, s shade,
 /// E eye, M lips. (Her headset mic doesn't survive at this size.)
 const HEAD: [&str; 8] = [
-    "..KKKKKKK..",
-    ".KKOkkKKKK.",
-    "KKKOKKKKK*K",
-    "KKKOKKKKKKK",
-    "KKSESSSESKK",
-    "KKSSSSSSSKK",
+    "..RRRRRRR..",
+    ".RKOkkKKKK.",
+    "RKKOKKKKK*R",
+    "RKKOKKKKKKR",
+    "RKSESSSESKR",
+    "RKSSSSSSSKR",
     "KKsSSMSSsKK",
     ".K.sSSSs.K.",
 ];
 /// Bodice from the shoulders down, centered on the upper body. D dress, F fold, 0-2 holographic.
-const BODICE: [&str; 4] = ["DDDDD", "FD0DF", ".DDD.", ".D1D."];
+const BODICE: [&str; 4] = ["DDD0D", "FD01F", ".D1D.", ".2DF."];
 /// Flared mini skirt, centered on the hips.
-const SKIRT: [&str; 2] = [".DD2DD.", "FDDD0DF"];
+const SKIRT: [&str; 2] = [".D2D0D.", "F2DD01F"];
 /// Shoulder joints, either side of the upper body's center.
 const SHOULDER: i32 = 3;
 
 fn ink(ch: char) -> Ink {
     match ch {
         'K' => Ink::Hair,
+        'R' => Ink::Rim,
         'k' => Ink::Sheen,
         'O' => Ink::Clay,
         '*' => Ink::Star,
@@ -87,19 +91,34 @@ fn ink(ch: char) -> Ink {
 
 /// Colors for a frame: the holographic dress cycles on the beat, the star clip glints on kicks.
 struct Look {
-    shimmer: usize,
-    glint: bool,
+    shimmer: [Rgb; 3],
+    clip: Rgb,
 }
 
 impl Look {
+    fn new(b: &Beat, m: Move, groove: f32) -> Self {
+        let mix = |a: Rgb, b: Rgb, t: f64| {
+            let blend = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round() as u8;
+            (blend(a.0, b.0), blend(a.1, b.1), blend(a.2, b.2))
+        };
+        let cycle = if m == Move::Idle { 0.0 } else { b.pos.rem_euclid(6.0) / 2.0 };
+        let shimmer = std::array::from_fn(|i| {
+            let j = (cycle as usize + i) % HOLO.len();
+            mix(HOLO[j], HOLO[(j + 1) % HOLO.len()], ease(cycle.fract()))
+        });
+        let glint = if m == Move::Idle { 0.0 } else { groove as f64 * (1.0 - ease(b.kick / 0.32)) };
+        let clip = mix((234, 143, 95), (255, 255, 255), glint);
+        Look { shimmer, clip }
+    }
+
     fn rgb(&self, ink: Ink) -> Option<Rgb> {
         Some(match ink {
             Ink::Clear => return None,
             Ink::Hair => (40, 44, 57),
+            Ink::Rim => (74, 75, 106),
             Ink::Sheen => (96, 110, 140),
             Ink::Clay => (217, 119, 87),
-            Ink::Star if self.glint => (255, 255, 255),
-            Ink::Star => (217, 119, 87),
+            Ink::Star => self.clip,
             Ink::Skin => (244, 215, 199),
             Ink::Shade => (222, 180, 162),
             Ink::Eye => (36, 32, 44),
@@ -108,40 +127,46 @@ impl Look {
             Ink::Mouth => (120, 48, 60),
             Ink::Dress => (206, 212, 226),
             Ink::Fold => (142, 151, 172),
-            Ink::Holo(k) => HOLO[(k as usize + self.shimmer) % HOLO.len()],
+            Ink::Holo(k) => self.shimmer[k as usize],
             Ink::Boot => (247, 247, 250),
+            Ink::Seam => (204, 212, 236),
             Ink::Sole => (176, 180, 194),
         })
     }
 }
 
+/// Elbow and hand relative to the shoulder on the viewer's right. Mirror for the left.
+/// Keep the endpoints on the pixel grid, but let the beat interpolate between key poses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Arm {
-    Down,
-    Hip,
-    Up,
-    Roof,
-    Point,
-    Cross,
-    Clap,
-    /// Hand at her cheek, where the headset mic would be.
-    Mic,
-    Wave(bool),
-}
+struct Arm((i32, i32), (i32, i32));
 
 impl Arm {
-    /// Elbow and hand relative to the shoulder, for the arm on the viewer's right.
-    fn joints(self) -> ((i32, i32), (i32, i32)) {
-        match self {
-            Arm::Down => ((1, 3), (1, 6)),
-            Arm::Hip => ((2, 2), (-1, 4)),
-            Arm::Up => ((2, -3), (3, -6)),
-            Arm::Roof => ((3, 0), (3, -3)),
-            Arm::Point => ((2, -2), (5, -5)),
-            Arm::Cross => ((0, 3), (-4, 5)),
-            Arm::Clap => ((1, 3), (-4, 3)),
-            Arm::Mic => ((2, 1), (-1, -3)),
-            Arm::Wave(out) => ((2, -3), (if out { 4 } else { 2 }, -6)),
+    const DOWN: Self = Arm((1, 3), (1, 6));
+    const LOOSE: Self = Arm((2, 2), (3, 5));
+    const HIP: Self = Arm((2, 2), (-1, 4));
+    const OUT: Self = Arm((3, 1), (6, 0));
+    const UP: Self = Arm((2, -3), (3, -6));
+    const ROOF: Self = Arm((3, 0), (3, -3));
+    const POINT: Self = Arm((2, -2), (5, -5));
+    const CROSS: Self = Arm((0, 3), (-4, 5));
+    const CLAP: Self = Arm((0, 3), (-3, 3));
+    const MIC: Self = Arm((2, 1), (-1, -3));
+
+    fn toward(self, target: Self, amount: f64) -> Self {
+        let blend = |a: i32, b: i32| a + ((b - a) as f64 * amount).round() as i32;
+        let joint = |(x, y), (u, v)| (blend(x, u), blend(y, v));
+        Arm(joint(self.0, target.0), joint(self.1, target.1))
+    }
+
+    /// Swing around the outside of the body when going from a low hand to an overhead one.
+    fn sweep(self, target: Self, amount: f64) -> Self {
+        let Arm(_, (_, height)) = self;
+        if height < 0 {
+            self.toward(target, amount)
+        } else if amount < 0.5 {
+            self.toward(Self::OUT, 2.0 * amount)
+        } else {
+            Self::OUT.toward(target, 2.0 * amount - 1.0)
         }
     }
 }
@@ -173,7 +198,7 @@ impl Pose {
         x: 0,
         lean: 0,
         nod: 0,
-        arms: (Arm::Down, Arm::Down),
+        arms: (Arm::DOWN, Arm::DOWN),
         feet: (0, 0),
         lift: (0, 0),
         eyes_closed: false,
@@ -200,8 +225,10 @@ enum Move {
 struct Beat {
     /// Position in beats.
     pos: f64,
-    /// Beats since the last kick, and since the last snap with that snap's running index.
+    /// Beats since the kick, for the dip and the glint.
     kick: f64,
+    /// Arm gestures start a sixteenth before a hit, so the reach peaks on the sound.
+    push: f64,
     snap: f64,
     snap_n: i64,
 }
@@ -212,8 +239,9 @@ impl Beat {
         let (kick, _) = last_hit(st.kick, step).unwrap_or((f64::INFINITY, 0));
         // Without a backbeat (minimal techno), she answers beats 2 and 4.
         let snaps = if st.snap != 0 || st.kick == 0 { st.snap } else { 1 << 4 | 1 << 12 };
-        let (snap, snap_n) = last_hit(snaps, step).unwrap_or((f64::INFINITY, 0));
-        Beat { pos, kick, snap, snap_n }
+        let (push, _) = last_hit(st.kick, step + 1.0).unwrap_or((f64::INFINITY, 0));
+        let (snap, snap_n) = last_hit(snaps, step + 1.0).unwrap_or((f64::INFINITY, 0));
+        Beat { pos, kick, push: push - 0.25, snap: snap - 0.25, snap_n }
     }
 }
 
@@ -273,74 +301,98 @@ impl Move {
     }
 }
 
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Short anticipation, hold the accent, then take twice as long to settle.
+fn accent(age: f64) -> f64 {
+    ease((age + 0.25) / 0.25) * (1.0 - ease((age - 0.13) / 0.52))
+}
+
 fn pose(m: Move, b: &Beat, t: f64) -> Pose {
     let mut p = Pose::REST;
-    let dip = (b.kick < 0.3) as i32;
-    let beat = b.pos.floor() as i64;
-    let phase = b.pos - b.pos.floor();
+    let phase = b.pos.rem_euclid(1.0);
+    let weight = (PI * (b.pos + 0.12)).sin();
+    if m.dances() {
+        p.y = (b.kick < 0.28) as i32;
+        // Move the hips across planted feet, releasing the opposite heel on the upbeat.
+        p.x = weight.round() as i32;
+        p.feet = (p.x, -p.x);
+        let heel = (0.34..0.68).contains(&phase) as i32;
+        p.lift = if weight > 0.0 { (heel, 0) } else { (0, heel) };
+    }
     match m {
         Move::Idle => {}
-        Move::Wave => p.arms = (Arm::Down, Arm::Wave((t * 4.0).floor() as i64 % 2 == 0)),
+        Move::Wave => {
+            let wave = 0.5 + 0.5 * (TAU * 1.7 * t).sin();
+            p.arms = (Arm::HIP, Arm((2, -2), (2, -5)).toward(Arm((3, -2), (5, -4)), wave));
+            p.lean = -1;
+        }
         Move::Sway => {
-            // Weight shifts every two beats, through the middle, nodding on any kick.
-            p.lean = [0, 1, 0, -1][(b.pos / 2.0).floor().rem_euclid(4.0) as usize];
-            p.nod = (b.kick < 0.3) as i32;
+            let sway = (TAU * b.pos / 8.0).sin();
+            p.x = sway.round() as i32;
+            p.feet = (p.x, -p.x);
+            p.nod = (b.kick < 0.25 || (TAU * b.pos / 4.0).cos() < -0.86) as i32;
             p.eyes_closed = true;
+            p.arms = (Arm::DOWN.toward(Arm::LOOSE, sway.max(0.0)), Arm::DOWN.toward(Arm::LOOSE, (-sway).max(0.0)));
         }
         Move::Bounce => {
-            p.y = dip;
-            p.arms = (Arm::Hip, Arm::Hip);
+            p.arms = (Arm::HIP.toward(Arm::LOOSE, weight.max(0.0)), Arm::HIP.toward(Arm::LOOSE, (-weight).max(0.0)));
         }
         Move::Pump => {
-            p.y = dip;
-            p.arms = (Arm::Hip, Arm::Hip);
-            if b.snap < 0.45 {
-                if b.snap_n % 2 == 0 {
-                    p.arms.1 = Arm::Up;
-                } else {
-                    p.arms.0 = Arm::Up;
-                }
-            }
+            let raised = Arm::HIP.sweep(Arm::UP, accent(b.snap));
+            p.arms = if b.snap_n % 2 == 0 { (Arm::HIP, raised) } else { (raised, Arm::HIP) };
         }
         Move::Step => {
-            // Step right, touch, step left, touch; clap on the touches.
-            let q = beat.rem_euclid(4);
-            p.y = dip;
-            p.x = if q < 2 { 1 } else { -1 };
-            p.feet = match q {
-                0 => (1, 0),
-                2 => (0, 1),
-                _ => (0, 0),
-            };
-            p.arms = if q % 2 == 1 && phase < 0.4 { (Arm::Clap, Arm::Clap) } else { (Arm::Down, Arm::Down) };
+            // Step, touch, then mirror. Start the moving boot before the beat and
+            // keep the other one in the same world position until the transfer.
+            let beat = (b.pos + 0.35).floor();
+            let age = b.pos - beat;
+            let travel = ease((age + 0.35) / 0.42);
+            let lift = (2.0 * (PI * travel).sin()).round() as i32;
+            let step = beat.rem_euclid(2.0) == 0.0;
+            let side = if beat.rem_euclid(4.0) < 2.0 { 1 } else { -1 };
+            let span = (2.0 * travel).round() as i32;
+            p.x = side * if step { span - 1 } else { 1 };
+            let spread = if step { span } else { 2 - span };
+            p.feet = if side > 0 { (spread, 0) } else { (0, spread) };
+            p.lift = if step == (side > 0) { (0, lift) } else { (lift, 0) };
+            let arm = Arm::DOWN.toward(if step { Arm::LOOSE } else { Arm::CLAP }, accent(age));
+            p.arms = (arm, arm);
         }
         Move::Roof => {
-            p.y = dip;
-            p.arms = if b.kick < 0.3 { (Arm::Up, Arm::Up) } else { (Arm::Roof, Arm::Roof) };
+            let arm = Arm::ROOF.toward(Arm::UP, accent(b.push));
+            p.arms = (arm, arm);
         }
         Move::Disco => {
-            p.y = dip;
-            if (b.pos / 2.0).floor().rem_euclid(2.0) < 1.0 {
-                p.arms = (Arm::Hip, Arm::Point);
-                p.lean = 1;
-                p.feet = (1, 0);
-            } else {
-                p.arms = (Arm::Hip, Arm::Cross);
-                p.lean = -1;
-                p.feet = (0, 1);
-            }
+            let u = (b.pos + 0.4).rem_euclid(4.0);
+            let point = ease(u / 0.5) * (1.0 - ease((u - 2.0) / 0.5));
+            p.x = 0;
+            p.lean = (2.0 * point - 1.0).round() as i32;
+            p.feet = (1, 1);
+            p.arms = (Arm::HIP, Arm::CROSS.sweep(Arm::POINT, point));
         }
         Move::Nod => {
-            p.y = dip;
-            p.nod = (phase < 0.35) as i32;
-            p.arms = (Arm::Hip, Arm::Mic);
+            // The head follows the knees a little late.
+            p.nod = (0.14..0.46).contains(&phase) as i32;
+            p.arms = (Arm::HIP, Arm::MIC.toward(Arm((2, 2), (-1, -2)), p.nod as f64));
         }
     }
-    if m.dances() && b.pos.rem_euclid(PHRASE) >= PHRASE - 1.0 {
-        // The last beat of a phrase: arms up, eyes closed, singing.
-        p.arms = (Arm::Up, Arm::Up);
-        p.eyes_closed = true;
-        p.mouth_open = true;
+    if m.dances() {
+        // A two-handed reach and a small hop at the end of the eight-bar phrase.
+        let end = b.pos.rem_euclid(PHRASE) - (PHRASE - 1.0);
+        if end > -0.25 {
+            let reach = ease((end + 0.25) / 0.25) * (1.0 - ease((end - 0.58) / 0.42));
+            p.arms = (p.arms.0.sweep(Arm::UP, reach), p.arms.1.sweep(Arm::UP, reach));
+            p.eyes_closed = reach > 0.55;
+            p.mouth_open = reach > 0.75;
+            if (0.28..0.62).contains(&end) {
+                p.y = -1;
+                p.lift = (2, 2);
+            }
+        }
     }
     p
 }
@@ -385,7 +437,7 @@ impl Canvas {
     fn leg(&mut self, hip: (i32, i32), foot: (i32, i32), side: i32) {
         // Feet stay planted, so a lower body bends the knees outward.
         let bend = (LEG - (foot.1 - hip.1)).clamp(0, 2);
-        let knee = ((hip.0 + foot.0) / 2 + side * bend, (hip.1 + foot.1) / 2);
+        let knee = ((hip.0 + foot.0 + (side > 0) as i32) / 2 + side * bend, (hip.1 + foot.1) / 2);
         for (a, b) in [(hip, knee), (knee, foot)] {
             for (x, y) in line(a, b) {
                 let ink = if y == foot.1 {
@@ -395,8 +447,9 @@ impl Canvas {
                 } else {
                     Ink::Skin
                 };
-                self.put(x, y, ink);
-                self.put(x + 1, y, ink);
+                let edge = if ink == Ink::Boot { Ink::Seam } else { ink };
+                self.put(x, y, if side < 0 { edge } else { ink });
+                self.put(x + 1, y, if side > 0 { edge } else { ink });
             }
         }
         // Platform soles stick out a pixel.
@@ -404,10 +457,10 @@ impl Canvas {
     }
 
     fn arm(&mut self, shoulder: (i32, i32), arm: Arm, side: i32) {
-        let ((ex, ey), (hx, hy)) = arm.joints();
+        let Arm((ex, ey), (hx, hy)) = arm;
         let elbow = (shoulder.0 + side * ex, shoulder.1 + ey);
         let hand = (shoulder.0 + side * hx, shoulder.1 + hy);
-        for (x, y) in line(shoulder, elbow).into_iter().chain(line(elbow, hand)) {
+        for (x, y) in line(shoulder, elbow).chain(line(elbow, hand).skip(1)) {
             // A darker sleeve where it crosses the dress, so the arm still reads.
             let over = matches!(self.get(x, y), Ink::Dress | Ink::Fold | Ink::Holo(_));
             self.put(x, y, if over { Ink::Fold } else { Ink::Dress });
@@ -417,15 +470,17 @@ impl Canvas {
 }
 
 /// Pixels on the segment from `a` to `b` (Bresenham).
-fn line(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+fn line(a: (i32, i32), b: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
     let (mut x, mut y) = a;
     let dx = (b.0 - x).abs();
     let dy = -(b.1 - y).abs();
     let sx = if x < b.0 { 1 } else { -1 };
     let sy = if y < b.1 { 1 } else { -1 };
     let mut err = dx + dy;
-    let mut out = vec![(x, y)];
-    while (x, y) != b {
+    std::iter::successors(Some(a), move |&point| {
+        if point == b {
+            return None;
+        }
         let e2 = 2 * err;
         if e2 >= dy {
             err += dy;
@@ -435,9 +490,8 @@ fn line(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
             err += dx;
             y += sy;
         }
-        out.push((x, y));
-    }
-    out
+        Some((x, y))
+    })
 }
 
 fn draw(p: &Pose) -> Canvas {
@@ -461,8 +515,9 @@ fn draw(p: &Pose) -> Canvas {
     if p.swing != 0 {
         // The bob's ends trail behind a sideways move.
         let x = if p.swing > 0 { hx - 1 } else { hx + HEAD[0].len() as i32 };
-        c.put(x, hy + 5, Ink::Hair);
+        c.put(x, hy + 5, Ink::Rim);
         c.put(x, hy + 6, Ink::Hair);
+        c.put(bx - 4 * p.swing, hips + 1, Ink::Fold);
     }
     for row in c.px.iter_mut() {
         for px in row.iter_mut() {
@@ -490,10 +545,10 @@ fn figure(st: &Status, beats: f64, t: f64) -> (Canvas, Look) {
     let earlier = Beat::new(st, pos - 0.15);
     let q = pose(choose(st, &earlier), &earlier, t - 0.1);
     p.swing = (p.x + p.lean - q.x - q.lean).signum();
-    if blinking(t) {
+    if m != Move::Idle && blinking(t) {
         p.eyes_closed = true;
     }
-    let look = Look { shimmer: pos.floor().rem_euclid(HOLO.len() as f64) as usize, glint: b.kick < 0.12 };
+    let look = Look::new(&b, m, st.groove);
     (draw(&p), look)
 }
 
@@ -506,84 +561,14 @@ fn blinking(t: f64) -> bool {
     (at..at + 0.14).contains(&t)
 }
 
-pub struct Dancer {
-    truecolor: bool,
-}
+/// Her figure: `H` rows of `W` pixels, `None` where she isn't.
+pub type Sprite = [[Option<Rgb>; W]; H];
 
-impl Dancer {
-    pub fn new(truecolor: bool) -> Self {
-        Dancer { truecolor }
-    }
-
-    /// Her figure as `ROWS` lines of `W` cells. `st` is the snapshot being heard, `beats` the
-    /// beat position now and `t` seconds since the panel opened.
-    pub fn frame(&self, st: &Status, beats: f64, t: f64) -> Vec<String> {
-        let (c, look) = figure(st, beats, t);
-        (0..ROWS).map(|row| self.line(&c, &look, row)).collect()
-    }
-
-    fn line(&self, c: &Canvas, look: &Look, row: usize) -> String {
-        let mut s = String::new();
-        let (mut fg, mut bg): (Option<Rgb>, Option<Rgb>) = (None, None);
-        for x in 0..W {
-            let top = look.rgb(c.px[2 * row][x]);
-            let bottom = look.rgb(c.px[2 * row + 1][x]);
-            let (ch, want_fg, want_bg) = match (top, bottom) {
-                (None, None) => (' ', fg, None),
-                (Some(t), None) => ('▀', Some(t), None),
-                (None, Some(b)) => ('▄', Some(b), None),
-                (Some(t), Some(b)) if t == b => ('█', Some(t), None),
-                (Some(t), Some(b)) => ('▀', Some(t), Some(b)),
-            };
-            if want_bg != bg {
-                match want_bg {
-                    Some(c) => s += &self.sgr(48, c),
-                    None => s += "\x1b[49m",
-                }
-                bg = want_bg;
-            }
-            if want_fg != fg {
-                if let Some(c) = want_fg {
-                    s += &self.sgr(38, c);
-                }
-                fg = want_fg;
-            }
-            s.push(ch);
-        }
-        s += "\x1b[0m";
-        s
-    }
-
-    fn sgr(&self, layer: u8, (r, g, b): Rgb) -> String {
-        if self.truecolor {
-            format!("\x1b[{layer};2;{r};{g};{b}m")
-        } else {
-            format!("\x1b[{layer};5;{}m", xterm256((r, g, b)))
-        }
-    }
-}
-
-/// Nearest color in the xterm 256-color palette (6×6×6 cube or gray ramp).
-fn xterm256((r, g, b): Rgb) -> u8 {
-    const LEVELS: [i32; 6] = [0, 95, 135, 175, 215, 255];
-    let level = |v: u8| (0..6).min_by_key(|&i| (LEVELS[i] - v as i32).abs()).unwrap();
-    let (ri, gi, bi) = (level(r), level(g), level(b));
-    let dist = |c: (i32, i32, i32)| (c.0 - r as i32).pow(2) + (c.1 - g as i32).pow(2) + (c.2 - b as i32).pow(2);
-    let cube = dist((LEVELS[ri], LEVELS[gi], LEVELS[bi]));
-    let avg = (r as i32 + g as i32 + b as i32) / 3;
-    let gray = ((avg - 8) / 10).clamp(0, 23);
-    let gv = 8 + 10 * gray;
-    if dist((gv, gv, gv)) < cube {
-        232 + gray as u8
-    } else {
-        16 + 36 * ri as u8 + 6 * gi as u8 + bi as u8
-    }
-}
-
-/// Whether the terminal takes 24-bit color.
-pub fn truecolor() -> bool {
-    let colorterm = std::env::var("COLORTERM").unwrap_or_default();
-    colorterm.contains("truecolor") || colorterm.contains("24bit")
+/// Claudia for what's being heard: `st` is the snapshot being heard, `beats` the beat position
+/// now and `t` seconds since the panel opened.
+pub fn frame(st: &Status, beats: f64, t: f64) -> Sprite {
+    let (c, look) = figure(st, beats, t);
+    c.px.map(|row| row.map(|ink| look.rgb(ink)))
 }
 
 #[cfg(test)]
@@ -630,8 +615,52 @@ mod tests {
         let st = focus();
         let first = pose(Move::Pump, &Beat::new(&st, 1.1), 0.0);
         let second = pose(Move::Pump, &Beat::new(&st, 3.1), 0.0);
-        assert_eq!(first.arms, (Arm::Hip, Arm::Up));
-        assert_eq!(second.arms, (Arm::Up, Arm::Hip));
+        assert_eq!(first.arms, (Arm::HIP, Arm::UP));
+        assert_eq!(second.arms, (Arm::UP, Arm::HIP));
+    }
+
+    #[test]
+    fn the_hand_sweeps_out_then_reaches_on_the_snap() {
+        let st = focus();
+        let arm = |pos| pose(Move::Pump, &Beat::new(&st, pos), 0.0).arms.1;
+        assert_eq!(arm(0.75), Arm::HIP);
+        assert_eq!(arm(0.875), Arm::OUT);
+        assert_eq!(arm(1.0), Arm::UP);
+        assert_ne!(arm(1.4), Arm::HIP);
+        assert_eq!(arm(1.7), Arm::HIP);
+    }
+
+    #[test]
+    fn step_touch_keeps_the_supporting_boot_planted() {
+        let st = focus();
+        for beat in 4..8 {
+            let mut lifted = false;
+            for i in 0..24 {
+                let pos = beat as f64 - 0.34 + i as f64 / 48.0;
+                let p = pose(Move::Step, &Beat::new(&st, pos), 0.0);
+                let left = (p.x - p.feet.0, p.lift.0);
+                let right = (p.x + p.feet.1, p.lift.1);
+                let (support, moving, offset) = match beat {
+                    4 => (left, right, -1),
+                    5 => (right, left, 1),
+                    6 => (right, left, 1),
+                    _ => (left, right, -1),
+                };
+                assert_eq!(support, (offset, 0), "beat {pos}");
+                lifted |= moving.1 > 0;
+            }
+            assert!(lifted);
+        }
+    }
+
+    #[test]
+    fn pausing_stops_blinks_and_shimmer_even_without_a_beat() {
+        for st in [focus(), Status::default()] {
+            let paused = Status { paused: true, ..st };
+            assert_eq!(frame(&paused, 4.0, 0.5), frame(&paused, 4.2, 2.0));
+            let ending = Status { ending: true, ..paused };
+            assert_ne!(frame(&ending, 4.0, 0.15), frame(&ending, 4.0, 0.45));
+        }
     }
 
     #[test]
@@ -655,8 +684,9 @@ mod tests {
     fn every_pose_stays_on_the_canvas() {
         let st = focus();
         for m in ALL {
-            for i in 0..128 {
-                let b = Beat::new(&st, i as f64 * 0.125);
+            // Include the short arm sweeps and the hop at the end of the phrase.
+            for i in 0..(PHRASE as usize * 32) {
+                let b = Beat::new(&st, i as f64 / 32.0);
                 let mut p = pose(m, &b, i as f64 * 0.1);
                 for swing in [-1, 0, 1] {
                     p.swing = swing;
@@ -664,36 +694,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn frames_are_full_width_lines() {
-        let st = focus();
-        for truecolor in [true, false] {
-            let lines = Dancer::new(truecolor).frame(&st, 5.0, 1.0);
-            assert_eq!(lines.len(), ROWS);
-            for l in &lines {
-                let mut visible = 0;
-                let mut esc = false;
-                for ch in l.chars() {
-                    match (esc, ch) {
-                        (false, '\x1b') => esc = true,
-                        (true, 'm') => esc = false,
-                        (true, _) => {}
-                        (false, _) => visible += 1,
-                    }
-                }
-                assert_eq!(visible, W);
-            }
-        }
-    }
-
-    #[test]
-    fn xterm256_maps_known_colors() {
-        assert_eq!(xterm256((0, 0, 0)), 16);
-        assert_eq!(xterm256((255, 255, 255)), 231);
-        assert_eq!(xterm256((217, 119, 87)), 173);
-        assert_eq!(xterm256((128, 128, 128)), 244);
     }
 
     /// `DANCER_SHEET=out.ppm cargo test sheet -- --ignored` draws every move through two bars,
@@ -718,7 +718,7 @@ mod tests {
                 let b = Beat::new(&st, pos);
                 let p = pose(m, &b, col as f64 * 0.13);
                 let c = draw(&p);
-                let look = Look { shimmer: pos.floor() as usize % 3, glint: b.kick < 0.12 };
+                let look = Look::new(&b, m, st.groove);
                 for y in 0..H {
                     for x in 0..W {
                         if let Some(rgb) = look.rgb(c.px[y][x]) {

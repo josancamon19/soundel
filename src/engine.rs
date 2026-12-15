@@ -35,6 +35,8 @@ pub struct Status {
     pub timer: Option<(&'static str, f64, u32, u32)>,
     pub ends_in: Option<f64>,
     pub ending: bool,
+    /// The session's actual fade, including an early quit or a shortened outro.
+    pub fade_out: f32,
     pub finished: bool,
     /// Beat clock for the dancer: position in beats at the end of the audio rendered so far
     /// (bars start on multiples of 4).
@@ -70,6 +72,7 @@ impl Default for Status {
             timer: None,
             ends_in: None,
             ending: false,
+            fade_out: 1.0,
             finished: false,
             beats: 0.0,
             kick: 0,

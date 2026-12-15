@@ -342,6 +342,7 @@ impl Session {
         });
         st.ends_in = self.end_at.map(|e| e.saturating_sub(self.t) as f64 / self.sr as f64);
         st.ending = self.ending;
+        st.fade_out = self.fade_out.value;
         st.finished = self.finished;
     }
 }
@@ -427,7 +428,13 @@ mod tests {
         let mut s = Session::new(opts, modes::build(Mode::Deep, &p), None);
         run(&mut s, 2.0);
         s.command(Command::Quit);
-        run(&mut s, 2.0);
+        let mut st = Status::default();
+        run(&mut s, 0.75);
+        s.fill_status(&mut st);
+        assert!(st.ending && (st.fade_out - 0.5).abs() < 0.01);
+        run(&mut s, 1.25);
+        s.fill_status(&mut st);
+        assert_eq!(st.fade_out, 0.0);
         assert!(s.finished());
     }
 

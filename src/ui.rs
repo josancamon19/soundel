@@ -1,5 +1,5 @@
-//! Terminal front end: a live panel with keyboard control and Claudia dancing beside it, or a
-//! headless mode.
+//! Terminal front end: a live panel with keyboard control, Claudia dancing beside it and
+//! psychedelic visuals behind them both, or a headless mode.
 
 use std::collections::VecDeque;
 use std::io::{self, Stdout, Write};
@@ -10,25 +10,30 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::style::{Print, Stylize};
+use crossterm::style::Print;
 use crossterm::{cursor, execute, queue, terminal};
 
-use crate::dancer::{self, Dancer};
+use crate::dancer;
 use crate::engine::Status;
+use crate::pixels::{self, Cell, Pixels, Row, Weight};
 use crate::session::Command;
 use crate::timefmt::clock;
+use crate::visuals::{Layout, Rect, Visuals};
 
 const TEXT_LINES: usize = 4;
 const QUIT_GRACE: Duration = Duration::from_secs(4);
-/// About 60 frames a second; only rows that changed are redrawn.
-const FRAME: Duration = Duration::from_millis(16);
+/// The small sprite gets two samples for every full-width redraw.
+const VISUAL_FPS: u32 = 30;
+const FRAME: Duration = Duration::from_nanos(1_000_000_000 / (2 * VISUAL_FPS as u64));
 /// Columns between the dancer and the text.
 const GAP: usize = 2;
 
 pub struct UiOpts {
     /// Show Claudia dancing next to the panel.
     pub dancer: bool,
-    /// Seconds to delay her (negative: advance) if she looks off the beat.
+    /// Show the visuals behind her and the panel.
+    pub visuals: bool,
+    /// Seconds to delay both (negative: advance) if they look off the beat.
     pub dancer_delay: f64,
 }
 
@@ -41,13 +46,6 @@ impl Drop for RawGuard {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Look {
-    Bold,
-    Plain,
-    Dim,
-}
-
 pub fn interactive(
     tx: &Sender<Command>,
     status: &Arc<Mutex<Status>>,
@@ -56,9 +54,15 @@ pub fn interactive(
 ) -> Result<()> {
     let mut out = io::stdout();
     let (cols, rows) = terminal::size().unwrap_or((80, 24));
-    let dancer = (opts.dancer && rows as usize > dancer::ROWS + 2 && cols as usize >= dancer::W + GAP + 40)
-        .then(|| Dancer::new(dancer::truecolor()));
-    let lines = if dancer.is_some() { dancer::ROWS } else { TEXT_LINES };
+    let room = rows as usize > dancer::ROWS + 2 && cols as usize >= dancer::W + GAP + 40;
+    // Neon on black: a light terminal keeps only Claudia.
+    let visuals = opts.visuals && !pixels::light_background();
+    let stage = (room && (opts.dancer || visuals)).then(|| Stage {
+        dancer: opts.dancer,
+        visuals: visuals.then(Visuals::new),
+        backdrop: None,
+    });
+    let lines = if stage.is_some() { dancer::ROWS } else { TEXT_LINES };
     terminal::enable_raw_mode()?;
     let _guard = RawGuard;
     execute!(out, cursor::Hide)?;
@@ -67,15 +71,23 @@ pub fn interactive(
     }
     execute!(out, cursor::MoveUp(lines as u16), cursor::SavePosition)?;
 
-    let mut screen = Screen { drawn: vec![String::new(); lines], text_top: (lines - TEXT_LINES) / 2 };
+    let mut screen = Screen {
+        drawn: vec![vec![]; lines],
+        text_top: (lines - TEXT_LINES) / 2,
+        truecolor: pixels::truecolor(),
+        stage,
+    };
     let mut beat_clock = BeatClock::default();
     let start = Instant::now();
+    let mut next_frame = start;
     let mut quit_at: Option<Instant> = None;
     loop {
         if finished.load(Ordering::Relaxed) || quit_at.is_some_and(|t| t.elapsed() > QUIT_GRACE) {
             break;
         }
-        if event::poll(FRAME)? {
+        // Include painting time in the frame budget. A slow terminal skips old frames
+        // instead of building up lag or sending a burst of catch-up frames.
+        if event::poll(next_frame.saturating_duration_since(Instant::now()))? {
             if let Event::Key(k) = event::read()? {
                 if k.kind == KeyEventKind::Release {
                     continue;
@@ -101,14 +113,22 @@ pub fn interactive(
                 }
             }
         }
+        let now = Instant::now();
+        if now < next_frame {
+            continue;
+        }
+        next_frame += FRAME;
+        if next_frame <= now {
+            next_frame = now + FRAME;
+        }
         let st = *status.lock().unwrap();
         beat_clock.push(&st);
-        let figure = dancer.as_ref().map(|d| figure(d, &mut beat_clock, &st, start, opts.dancer_delay));
-        screen.draw(&mut out, &st, figure.as_deref())?;
+        let heard = heard(&mut beat_clock, &st, opts.dancer_delay);
+        screen.draw(&mut out, &st, &heard, start.elapsed().as_secs_f64())?;
     }
-    let st = *status.lock().unwrap();
-    let figure = dancer.as_ref().map(|d| figure(d, &mut beat_clock, &st, start, opts.dancer_delay));
-    screen.draw(&mut out, &st, figure.as_deref())?;
+    // Playback can finish before its last status snapshot has reached the delay queue.
+    let st = Status { finished: true, ..*status.lock().unwrap() };
+    screen.draw(&mut out, &st, &(st, st.beats), start.elapsed().as_secs_f64())?;
     execute!(out, cursor::RestorePosition, cursor::MoveDown(lines as u16 - 1))?;
     write!(out, "\r\n")?;
     out.flush()?;
@@ -132,16 +152,15 @@ pub fn headless(tx: Sender<Command>, finished: &Arc<AtomicBool>) -> Result<()> {
     Ok(())
 }
 
-/// Claudia for what's being heard right now (shifted by the user's delay).
-fn figure(d: &Dancer, beat_clock: &mut BeatClock, latest: &Status, start: Instant, delay: f64) -> Vec<String> {
+/// The snapshot being heard right now (shifted by the user's delay) and the beat position.
+fn heard(beat_clock: &mut BeatClock, latest: &Status, delay: f64) -> (Status, f64) {
     let now = Instant::now();
     let at = if delay >= 0.0 {
         now.checked_sub(Duration::from_secs_f64(delay)).unwrap_or(now)
     } else {
         now + Duration::from_secs_f64(-delay)
     };
-    let (st, beats) = beat_clock.at(at).unwrap_or((*latest, latest.beats));
-    d.frame(&st, beats, now.duration_since(start).as_secs_f64())
+    beat_clock.at(at).unwrap_or((*latest, latest.beats))
 }
 
 /// Status snapshots replayed when their audio reaches the listener, so the dancer follows what
@@ -176,39 +195,89 @@ impl BeatClock {
     }
 }
 
-/// What's on the panel's lines, so only changed rows are rewritten.
+/// Claudia and the visuals behind her, left of the text.
+struct Stage {
+    dancer: bool,
+    visuals: Option<Visuals>,
+    /// Last backdrop and its frame number on the playback timeline.
+    backdrop: Option<(Pixels, u64)>,
+}
+
+impl Stage {
+    fn paint(&mut self, (st, beats): &(Status, f64), t: f64, layout: &Layout) -> Pixels {
+        if let Some(v) = self.visuals.as_mut() {
+            let tick = (t * VISUAL_FPS as f64) as u64;
+            let moving = !st.paused || !v.frozen() || st.ending;
+            let stale = self
+                .backdrop
+                .as_ref()
+                .is_none_or(|(b, last)| (b.w, b.h) != (layout.w, layout.h) || st.finished || (tick != *last && moving));
+            if stale {
+                self.backdrop = Some((v.render(st, *beats, t, layout), tick));
+            }
+        }
+        let mut px = self.backdrop.as_ref().map_or_else(|| Pixels::new(layout.w, layout.h), |(b, _)| b.clone());
+        if self.dancer {
+            px.overlay(&dancer::frame(st, *beats, t));
+        }
+        px
+    }
+}
+
+/// Remember the displayed cells to avoid redrawing still parts of the panel.
 struct Screen {
-    drawn: Vec<String>,
+    drawn: Vec<Vec<Cell>>,
     text_top: usize,
+    truecolor: bool,
+    /// Claudia and the visuals, when there's room for them.
+    stage: Option<Stage>,
 }
 
 impl Screen {
-    fn draw(&mut self, out: &mut Stdout, st: &Status, figure: Option<&[String]>) -> Result<()> {
+    fn draw(&mut self, out: &mut Stdout, st: &Status, heard: &(Status, f64), t: f64) -> Result<()> {
         let width = match terminal::size() {
-            Ok((w, _)) if w >= 20 => w as usize,
+            Ok((w, _)) if w > 0 => w as usize,
             _ => 80,
         };
-        // A terminal narrowed since we started keeps the text and drops her.
-        let figure = figure.filter(|_| width > dancer::W + GAP + 20);
-        let left = if figure.is_some() { dancer::W + GAP } else { 0 };
+        // A terminal narrowed since we started keeps the text and drops the stage.
+        let stage = self.stage.as_mut().filter(|_| width >= dancer::W + GAP + 40);
+        let left = if stage.is_some() { dancer::W + GAP } else { 0 };
         let room = width.saturating_sub(left + 1);
-        let text = panel(st, room.min(76));
+        let text: Vec<(Vec<char>, Weight)> =
+            panel(st, room.min(76)).into_iter().map(|(s, w)| (s.chars().take(room).collect(), w)).collect();
+        let lines = self.drawn.len();
+        // The last column stays empty: printing there would leave the cursor waiting to wrap.
+        let (w, h) = (width - 1, 2 * lines);
+        let px = if let Some(stage) = stage {
+            let text_w = text.iter().map(|(s, _)| s.len()).max().unwrap_or(0);
+            let text = Rect {
+                x0: left as f32,
+                x1: (left + text_w) as f32 - 1.0,
+                y0: (2 * self.text_top) as f32,
+                y1: (2 * (self.text_top + TEXT_LINES)) as f32 - 1.0,
+            };
+            let layout = Layout { w, h, stage: (dancer::CX as f32, h as f32 / 2.0 - 0.5), text };
+            stage.paint(heard, t, &layout)
+        } else {
+            Pixels::new(w, h)
+        };
         let mut changed = false;
-        for i in 0..self.drawn.len() {
-            let mut row = String::new();
-            if let Some(f) = figure {
-                row += &f[i];
-                row += &" ".repeat(GAP);
+        let mut row = Vec::with_capacity(px.w);
+        for (i, previous) in self.drawn.iter_mut().enumerate() {
+            let line = i.checked_sub(self.text_top).and_then(|j| text.get(j));
+            let text_at = |x: usize| {
+                let (s, w) = line?;
+                let ch = *s.get(x.checked_sub(left)?)?;
+                (ch != ' ').then_some((ch, *w))
+            };
+            row.clear();
+            for x in 0..px.w {
+                row.push(match text_at(x) {
+                    Some((ch, w)) => Cell::text(ch, w),
+                    None => Cell::pixels(px.get(x, 2 * i), px.get(x, 2 * i + 1), self.truecolor),
+                });
             }
-            if let Some((t, look)) = i.checked_sub(self.text_top).and_then(|j| text.get(j)) {
-                let t: String = t.chars().take(room).collect();
-                row += &match look {
-                    Look::Bold => t.bold().to_string(),
-                    Look::Dim => t.dim().to_string(),
-                    Look::Plain => t,
-                };
-            }
-            if row == self.drawn[i] {
+            if row == *previous {
                 continue;
             }
             if !changed {
@@ -219,8 +288,11 @@ impl Screen {
             if i > 0 {
                 queue!(out, cursor::MoveDown(i as u16))?;
             }
-            queue!(out, cursor::MoveToColumn(0), Print(&row), terminal::Clear(terminal::ClearType::UntilNewLine))?;
-            self.drawn[i] = row;
+            queue!(out, Print(Row::diff(previous, &row)))?;
+            if previous.len() != row.len() {
+                queue!(out, terminal::Clear(terminal::ClearType::UntilNewLine))?;
+            }
+            std::mem::swap(previous, &mut row);
         }
         if changed {
             queue!(out, terminal::EndSynchronizedUpdate)?;
@@ -231,7 +303,7 @@ impl Screen {
 }
 
 /// The text lines; `cols` is where the clock is right-aligned.
-fn panel(st: &Status, cols: usize) -> Vec<(String, Look)> {
+fn panel(st: &Status, cols: usize) -> Vec<(String, Weight)> {
     let mut head = format!(" ◉ {}", st.mode.to_uppercase());
     if st.bpm > 0.0 {
         head += &format!(" · {:.0} BPM", st.bpm);
@@ -285,7 +357,7 @@ fn panel(st: &Status, cols: usize) -> Vec<(String, Look)> {
     }
     let info = format!("   {}", info.join(" · "));
     let help = "   ←→ ↑↓ tune   +/- volume   space pause   n next section   q quit".to_string();
-    vec![(head, Look::Bold), (tune, Look::Plain), (info, Look::Plain), (help, Look::Dim)]
+    vec![(head, Weight::Bold), (tune, Weight::Normal), (info, Weight::Normal), (help, Weight::Dim)]
 }
 
 fn slider(v: f32) -> String {
@@ -362,5 +434,22 @@ mod tests {
         c.push(&Status { bpm: 120.0, beats: 4.0, paused: true, heard_at: Some(t0), ..Status::default() });
         let (_, beats) = c.at(t0 + Duration::from_secs(3)).unwrap();
         assert_eq!(beats, 4.0);
+    }
+
+    #[test]
+    fn a_cached_backdrop_resizes_and_clears_on_the_last_frame() {
+        let mut stage = Stage { dancer: false, visuals: Some(Visuals::new()), backdrop: None };
+        let st = Status { mode: "relax", section: "float", ..Status::default() };
+        let mut layout =
+            Layout { w: 90, h: 26, stage: (11.0, 12.5), text: Rect { x0: 25.0, x1: 85.0, y0: 8.0, y1: 15.0 } };
+        let first = stage.paint(&(st, 0.0), 3.0, &layout);
+        assert_ne!(first, Pixels::new(layout.w, layout.h));
+        assert_eq!(first, stage.paint(&(st, 0.0), 3.01, &layout));
+        layout.w = 110;
+        let resized = stage.paint(&(st, 0.0), 3.02, &layout);
+        assert_eq!(resized.w, 110);
+        assert_ne!(resized, Pixels::new(layout.w, layout.h));
+        let finished = Status { finished: true, ..st };
+        assert_eq!(stage.paint(&(finished, 0.0), 3.02, &layout), Pixels::new(layout.w, layout.h));
     }
 }

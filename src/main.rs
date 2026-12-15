@@ -7,11 +7,13 @@ mod dsp;
 mod engine;
 mod modes;
 mod music;
+mod pixels;
 mod render;
 mod rng;
 mod session;
 mod timefmt;
 mod ui;
+mod visuals;
 mod voices;
 
 use std::io::{self, IsTerminal};
@@ -122,7 +124,11 @@ struct PlayOpts {
     /// Hide Claudia, who dances to the beat next to the panel
     #[arg(long)]
     no_dancer: bool,
-    /// Delay Claudia by this many milliseconds (negative: earlier) if she looks off the beat
+    /// Hide the psychedelic visuals behind her and the panel
+    #[arg(long)]
+    no_visuals: bool,
+    /// Delay Claudia and the visuals by this many milliseconds (negative: earlier) if they look
+    /// off the beat
     #[arg(long, value_name = "MS", default_value_t = 0.0, allow_hyphen_values = true)]
     dancer_delay: f64,
 }
@@ -258,7 +264,11 @@ fn play(mode: Mode, o: PlayOpts) -> Result<()> {
         if mode == Mode::Binaural {
             println!("  binaural beats only work on headphones");
         }
-        let ui_opts = ui::UiOpts { dancer: !o.no_dancer, dancer_delay: o.dancer_delay / 1000.0 };
+        let ui_opts = ui::UiOpts {
+            dancer: !o.no_dancer,
+            visuals: !o.no_visuals,
+            dancer_delay: o.dancer_delay / 1000.0,
+        };
         ui::interactive(&tx, &status, &finished, &ui_opts)
     } else {
         eprintln!("soundel: playing {} on {device} (Ctrl-C to stop)", mode_name(mode));

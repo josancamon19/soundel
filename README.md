@@ -1,3 +1,5 @@
+<img align="right" src="assets/claudia.gif" width="92" height="108" alt="Claudia dancing to the beat">
+
 # soundel
 
 Generative focus soundscapes in your terminal, modeled on Endel's Focus. Everything is
@@ -46,17 +48,37 @@ Useful options: `-x`/`-y` set the tunepad (0–1), `--hour` pretends it's anothe
 
 [Claudia](https://claudia.gallery/), the pop singer from the music videos made with Claude, dances
 next to the panel in her desktop-dancer look: black bob with one clay-orange streak, star clip,
-holographic silver dress, white platform boots. She dips on every kick, answers the snaps with her
-arms and changes moves every 8 bars: bounce, pump, step-touch, raise the roof, disco point, and a
-lo-fi nod in `study`. With no beat she sways with her eyes closed. She stands still when paused and
-waves when you quit.
+holographic silver dress, white platform boots. She shifts her weight on the kick and starts
+reaching just before a snap so her hand lands on the beat. Every eight bars she hops into a new
+move, cycling through a bounce, pump, step-touch, roof raise, disco point or a lo-fi nod in
+`study`. With no beat she sways with her eyes closed. She stands still when paused and waves
+when you quit.
 
 She follows what reaches your ears, not what the engine is computing. Each status snapshot is
 stamped with the moment its audio will be heard, including the latency your output device reports
 (about 160 ms for AirPods), and the panel replays the snapshots on that schedule. If she still looks
-early or late, nudge her with `--dancer-delay 40` (milliseconds; negative moves her earlier).
-`--no-dancer` hides her, and she steps aside on its own in terminals narrower than 65 columns or
-shorter than 16 rows.
+early or late, nudge her and the visuals with `--dancer-delay 40` (milliseconds; negative moves
+them earlier). `--no-dancer` hides her. Terminals narrower than 65 columns or shorter than
+16 rows start with just the text panel.
+
+## Visuals
+
+Behind Claudia and the panel runs a psychedelic take on Endel's animations: thin neon geometry on
+black that moves with what you hear. Each kind of section has its own scene:
+
+- **Grid** opens Focus with a slow sweep of light. As the drums come in, mirrored squares and
+  diamonds expand on kicks, paired bars mark snaps, and small stars pick out the offbeats.
+  The grid also follows the arpeggios in Focus and the beat in Study.
+- **Waves** braid two ribbons of light through drifting sparks. They accompany Focus float,
+  Study intros and breaks, Relax, noise, tones and binaural.
+- **Rings** surround Claudia with two orbiting lights. Each kick sends a ripple across the panel
+  in Focus groove and Deep. During a Deep breakdown the ripples slow to half-time.
+
+Colors drift through holographic neon like her dress, starting from a hue for each soundscape
+(noise takes the color of its name). Fluid ↔ Structured bends the grid and Easy ↔ Intense
+adjusts the brightness. Scenes crossfade as sections change. Pausing freezes and dims the
+background, and quitting fades it with the audio. The space behind the text stays clear.
+`--no-visuals` turns off the background. It's also off in terminals that report a light background.
 
 ## How Focus works
 
