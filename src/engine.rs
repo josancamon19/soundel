@@ -2,13 +2,19 @@
 
 use std::time::Instant;
 
+#[derive(Clone, Copy, Debug)]
+pub enum Direction {
+    Next,
+    Previous,
+}
+
 pub trait Generator: Send {
     /// Overwrite `l` and `r` with the next block of audio.
     fn render(&mut self, l: &mut [f32], r: &mut [f32]);
     /// Tunepad position, both in [0, 1].
     fn tune(&mut self, _x: f32, _y: f32) {}
-    /// Move on to the next section at the next bar line.
-    fn skip(&mut self) {}
+    /// Change arrangements at the next bar line for modes with sections.
+    fn skip(&mut self, _direction: Direction) {}
     fn status(&self, st: &mut Status);
 }
 
@@ -48,6 +54,12 @@ pub struct Status {
     pub groove: f32,
     /// When the audio at `beats` reaches the listener; set by the audio thread.
     pub heard_at: Option<Instant>,
+}
+
+impl Status {
+    pub fn has_sections(&self) -> bool {
+        matches!(self.mode, "focus" | "relax" | "study" | "deep")
+    }
 }
 
 impl Default for Status {

@@ -6,7 +6,7 @@ use std::f32::consts::FRAC_PI_2;
 use crate::chimes::{ChimeKind, Chimes};
 use crate::dsp::fx::Limiter;
 use crate::dsp::{Ramp, Smooth};
-use crate::engine::{Generator, Status};
+use crate::engine::{Direction, Generator, Status};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
@@ -14,8 +14,10 @@ pub enum Command {
     Tune(f32, f32),
     /// Change volume by a delta.
     Volume(f32),
+    Play,
     Pause,
-    Skip,
+    TogglePause,
+    Skip(Direction),
     Quit,
 }
 
@@ -118,6 +120,12 @@ pub struct SessionOpts {
 const BLOCK: usize = 512;
 const CHIME_GAIN: f32 = 0.9;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Timed,
+    Quit,
+}
+
 pub struct Session {
     sr: f32,
     main: Box<dyn Generator>,
@@ -130,7 +138,7 @@ pub struct Session {
     fade_in: Ramp,
     fade_out: Ramp,
     end_fade: f32,
-    ending: bool,
+    ending: Option<Ending>,
     chimes: Chimes,
     duck: Smooth,
     timer: Option<Pomodoro>,
@@ -170,7 +178,7 @@ impl Session {
             fade_in,
             fade_out: Ramp::new(1.0),
             end_fade: o.duration.map(|d| (d * 0.25).min(7.0) as f32).unwrap_or(7.0),
-            ending: false,
+            ending: None,
             chimes: Chimes::new(sr),
             duck: Smooth::new(1.0, 0.4, sr),
             timer,
@@ -204,40 +212,35 @@ impl Session {
                 self.vol_target = (self.vol_target + d).clamp(0.0, 1.5);
                 self.volume.set(self.vol_target);
             }
-            Command::Pause => {
-                self.paused = !self.paused;
-                if self.paused {
-                    self.pause.go(0.0, 0.4, self.sr);
-                } else {
-                    self.pause.go(1.0, 0.8, self.sr);
-                }
-            }
-            Command::Skip => {
+            Command::Play => self.set_paused(false),
+            Command::Pause => self.set_paused(true),
+            Command::TogglePause => self.set_paused(!self.paused),
+            Command::Skip(direction) => {
                 if self.blend.value > 0.5 {
                     if let Some(r) = self.relax.as_mut() {
-                        r.skip();
+                        r.skip(direction);
                     }
                 } else {
-                    self.main.skip();
+                    self.main.skip(direction);
                 }
             }
-            Command::Quit => self.end(false),
+            Command::Quit => {
+                let seconds = if self.ending.is_some() { 0.6 } else { 1.5 };
+                self.ending = Some(Ending::Quit);
+                self.fade_out.go(0.0, seconds, self.sr);
+            }
         }
     }
 
-    fn end(&mut self, natural: bool) {
-        if self.ending {
-            if !natural {
-                self.fade_out.go(0.0, 0.6, self.sr);
-            }
+    fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused || self.ending == Some(Ending::Quit) {
             return;
         }
-        self.ending = true;
-        if natural {
-            self.fade_out.go(0.0, self.end_fade, self.sr);
-            self.chimes.play(ChimeKind::Done);
+        self.paused = paused;
+        if paused {
+            self.pause.go(0.0, 0.4, self.sr);
         } else {
-            self.fade_out.go(0.0, 1.5, self.sr);
+            self.pause.go(1.0, 0.8, self.sr);
         }
     }
 
@@ -265,8 +268,10 @@ impl Session {
             }
         }
         if let Some(end) = self.end_at {
-            if !self.ending && self.t + (self.end_fade * self.sr) as u64 >= end {
-                self.end(true);
+            if self.ending.is_none() && self.t + (self.end_fade * self.sr) as u64 >= end {
+                self.ending = Some(Ending::Timed);
+                self.fade_out.go(0.0, self.end_fade, self.sr);
+                self.chimes.play(ChimeKind::Done);
             }
         }
         self.duck.set(if self.chimes.active() && !self.chime_only { 0.6 } else { 1.0 });
@@ -283,18 +288,26 @@ impl Session {
 
     fn render_block(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len();
+        // Once the fade is silent, hold the whole session, including the timer and cue sounds.
+        if self.paused && self.pause.done() {
+            l.fill(0.0);
+            r.fill(0.0);
+            if self.ending == Some(Ending::Quit) {
+                self.finished = true;
+            }
+            return;
+        }
         self.events();
-        let silent = self.paused && self.pause.done() && self.pause.value <= 0.0;
         let blend_moving = !self.blend.done();
         let [ml, mr, rl, rr] = &mut self.buf;
-        if !silent && (self.blend.value < 1.0 || blend_moving) {
+        if self.blend.value < 1.0 || blend_moving {
             self.main.render(&mut ml[..n], &mut mr[..n]);
         } else {
             ml[..n].fill(0.0);
             mr[..n].fill(0.0);
         }
         match self.relax.as_mut() {
-            Some(rx) if !silent && (self.blend.value > 0.0 || blend_moving) => rx.render(&mut rl[..n], &mut rr[..n]),
+            Some(rx) if self.blend.value > 0.0 || blend_moving => rx.render(&mut rl[..n], &mut rr[..n]),
             _ => {
                 rl[..n].fill(0.0);
                 rr[..n].fill(0.0);
@@ -304,17 +317,18 @@ impl Session {
             let b = self.blend.next() * FRAC_PI_2;
             let (ga, gb) = (b.cos(), b.sin());
             let vol = self.volume.next();
-            let g = vol * self.pause.next() * self.fade_in.next() * self.fade_out.next() * self.duck.next();
+            let g = vol * self.fade_in.next() * self.fade_out.next() * self.duck.next();
             let (cl, cr) = self.chimes.tick();
             let xl = (ml[i] * ga + rl[i] * gb) * g + cl * vol * CHIME_GAIN;
             let xr = (mr[i] * ga + rr[i] * gb) * g + cr * vol * CHIME_GAIN;
             let (ol, or) = self.limiter.tick(xl, xr);
-            l[i] = ol;
-            r[i] = or;
+            let gain = self.pause.next();
+            l[i] = ol * gain;
+            r[i] = or * gain;
             self.t += 1;
         }
         let chime_done = self.chime_only && self.pending_chime.is_none() && !self.chimes.active();
-        let fade_done = self.ending && self.fade_out.done() && !self.chimes.active();
+        let fade_done = self.ending.is_some() && self.fade_out.done() && !self.chimes.active();
         if chime_done || fade_done {
             self.finished = true;
         }
@@ -341,7 +355,7 @@ impl Session {
             (tm.phase.name(), tm.remaining(self.t) as f64 / self.sr as f64, tm.round, tm.rounds)
         });
         st.ends_in = self.end_at.map(|e| e.saturating_sub(self.t) as f64 / self.sr as f64);
-        st.ending = self.ending;
+        st.ending = self.ending.is_some();
         st.fade_out = self.fade_out.value;
         st.finished = self.finished;
     }
@@ -364,6 +378,102 @@ mod tests {
         let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
         s.render(&mut l, &mut r);
         assert!(l.iter().chain(r.iter()).all(|v| v.is_finite() && v.abs() <= 1.0));
+    }
+
+    fn timed_session() -> Session {
+        let opts = SessionOpts {
+            sr: SR,
+            volume: 0.8,
+            duration: Some(20.0),
+            timer: Some(TimerSpec { work: 4.0, brk: 6.0, long_break: 8.0, rounds: 4 }),
+            x: 0.5,
+            y: 0.5,
+            chime_only: None,
+        };
+        Session::new(opts, modes::build(Mode::Focus, &params()), Some(modes::build(Mode::Relax, &params())))
+    }
+
+    #[test]
+    fn repeated_pause_requests_leave_playback_paused() {
+        let mut s = timed_session();
+        s.command(Command::Pause);
+        run(&mut s, 0.2);
+        s.command(Command::Pause);
+        run(&mut s, 0.3);
+        let mut st = Status::default();
+        s.fill_status(&mut st);
+        assert!(st.paused);
+        assert!(st.beats < 1.0, "a duplicate pause restarted the fade");
+    }
+
+    #[test]
+    fn pausing_silences_chimes_and_holds_the_session_clocks() {
+        let mut s = timed_session();
+        run(&mut s, 0.8);
+        s.command(Command::Pause);
+        run(&mut s, 0.6);
+        let mut before = Status::default();
+        s.fill_status(&mut before);
+        let (mut l, mut r) = (vec![1.0; 6 * SR as usize], vec![1.0; 6 * SR as usize]);
+        s.render(&mut l, &mut r);
+        assert!(l.iter().chain(&r).all(|v| *v == 0.0));
+        let mut after = Status::default();
+        s.fill_status(&mut after);
+        assert_eq!(after.timer, before.timer);
+        assert_eq!(after.ends_in, before.ends_in);
+        assert_eq!(after.elapsed, before.elapsed);
+        assert_eq!(after.beats, before.beats);
+        s.command(Command::Quit);
+        run(&mut s, 2.0);
+        assert!(s.finished());
+    }
+
+    #[test]
+    fn pause_during_a_timed_fade_can_resume_or_quit() {
+        let mut s = timed_session();
+        run(&mut s, 15.5);
+        let mut st = Status::default();
+        s.fill_status(&mut st);
+        assert!(st.ending);
+        s.command(Command::Pause);
+        run(&mut s, 6.0);
+        assert!(!s.finished());
+        s.fill_status(&mut st);
+        assert!(st.ends_in.unwrap() > 3.9);
+        s.command(Command::Play);
+        run(&mut s, 0.5);
+        let mut resumed = Status::default();
+        s.fill_status(&mut resumed);
+        assert!(resumed.ends_in < st.ends_in);
+        s.command(Command::Pause);
+        run(&mut s, 1.0);
+        s.command(Command::Quit);
+        run(&mut s, 0.1);
+        assert!(s.finished());
+    }
+
+    #[test]
+    fn play_resumes_a_keyboard_pause_and_repeated_play_keeps_playing() {
+        let mut s = timed_session();
+        run(&mut s, 1.0);
+        s.command(Command::TogglePause);
+        run(&mut s, 1.0);
+        let mut st = Status::default();
+        s.fill_status(&mut st);
+        assert!(st.paused);
+        let paused_at = st.beats;
+        s.command(Command::Play);
+        s.command(Command::Play);
+        let (mut l, mut r) = ([0.0; 8000], [0.0; 8000]);
+        s.render(&mut l, &mut r);
+        s.fill_status(&mut st);
+        assert!(!st.paused);
+        assert!(l.iter().any(|v| v.abs() > 0.001));
+        assert!((st.beats - paused_at - 2.0).abs() < 1e-6);
+        s.command(Command::Pause);
+        s.command(Command::TogglePause);
+        s.fill_status(&mut st);
+        assert!(!st.paused);
     }
 
     #[test]

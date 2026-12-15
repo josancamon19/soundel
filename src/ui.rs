@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MediaKeyCode};
 use crossterm::style::Print;
 use crossterm::{cursor, execute, queue, terminal};
 
 use crate::dancer;
-use crate::engine::Status;
+use crate::engine::{Direction, Status};
 use crate::pixels::{self, Cell, Pixels, Row, Weight};
 use crate::session::Command;
 use crate::timefmt::clock;
@@ -99,8 +99,15 @@ pub fn interactive(
                     KeyCode::Down | KeyCode::Char('j') => Some(Command::Tune(0.0, -0.1)),
                     KeyCode::Char('+') | KeyCode::Char('=') => Some(Command::Volume(0.05)),
                     KeyCode::Char('-') | KeyCode::Char('_') => Some(Command::Volume(-0.05)),
-                    KeyCode::Char(' ') | KeyCode::Char('p') => Some(Command::Pause),
-                    KeyCode::Char('n') => Some(Command::Skip),
+                    KeyCode::Char(' ') | KeyCode::Char('p') | KeyCode::Media(MediaKeyCode::PlayPause) => {
+                        Some(Command::TogglePause)
+                    }
+                    KeyCode::Media(MediaKeyCode::Play) => Some(Command::Play),
+                    KeyCode::Media(MediaKeyCode::Pause | MediaKeyCode::Stop) => Some(Command::Pause),
+                    KeyCode::Char('n') | KeyCode::Media(MediaKeyCode::TrackNext) => Some(Command::Skip(Direction::Next)),
+                    KeyCode::Char('b') | KeyCode::Media(MediaKeyCode::TrackPrevious) => {
+                        Some(Command::Skip(Direction::Previous))
+                    }
                     KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => Some(Command::Quit),
                     KeyCode::Char('q') | KeyCode::Esc => Some(Command::Quit),
                     _ => None,
@@ -340,6 +347,9 @@ fn panel(st: &Status, cols: usize) -> Vec<(String, Weight)> {
     );
 
     let mut info = vec![];
+    if st.paused {
+        info.push("paused".into());
+    }
     if !st.phase.is_empty() {
         info.push(st.phase.to_string());
     }
@@ -349,14 +359,13 @@ fn panel(st: &Status, cols: usize) -> Vec<(String, Weight)> {
     if let Some(e) = st.ends_in {
         info.push(format!("ends in {}", clock(e)));
     }
-    if st.paused {
-        info.push("paused".into());
-    }
     if st.ending {
         info.push("fading out".into());
     }
     let info = format!("   {}", info.join(" · "));
-    let help = "   ←→ ↑↓ tune   +/- volume   space pause   n next section   q quit".to_string();
+    let action = if st.paused { "resume" } else { "pause" };
+    let skip = if st.has_sections() { "   b/n prev/next" } else { "" };
+    let help = format!("   ←→ ↑↓ tune   +/- volume   space {action}{skip}   q quit");
     vec![(head, Weight::Bold), (tune, Weight::Normal), (info, Weight::Normal), (help, Weight::Dim)]
 }
 
@@ -395,6 +404,18 @@ mod tests {
         assert!(p[0].0.ends_with("02:05"));
         assert!(p[1].0.contains("Fluid ─────●───── Structured"));
         assert!(p[2].0.contains("timer: focus, 10:00 left (round 2/4)"));
+    }
+
+    #[test]
+    fn panel_offers_resume_when_paused_and_navigation_only_in_section_modes() {
+        let mut st = Status { mode: "focus", ..Status::default() };
+        assert!(panel(&st, 76)[3].0.contains("space pause   b/n prev/next"));
+        st.paused = true;
+        assert!(panel(&st, 76)[3].0.contains("space resume"));
+        for mode in ["noise", "tones", "binaural"] {
+            st.mode = mode;
+            assert!(!panel(&st, 76)[3].0.contains("b/n"));
+        }
     }
 
     #[test]

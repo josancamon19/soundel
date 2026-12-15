@@ -13,10 +13,11 @@
 //!   ~45 minutes go half-time.
 //! - Dark, warm and wide; Easy ↔ Intense moves the tilt between ≈ −17 and −6 dB/oct.
 
+use super::History;
 use crate::dsp::fx::PingPong;
 use crate::dsp::reverb::Reverb;
 use crate::dsp::*;
-use crate::engine::{Generator, Status};
+use crate::engine::{Direction, Generator, Status};
 use crate::music::{self, PENTA};
 use crate::rng::Rng;
 use crate::voices::*;
@@ -323,7 +324,7 @@ pub struct Focus {
     trim: Smooth,
     scale: Vec<i32>,
     drift_wait: i64,
-    skip_req: bool,
+    history: History<Section>,
     kick: Kick,
     sub: Sub,
     pads: Pads,
@@ -376,7 +377,7 @@ impl Focus {
             trim: Smooth::new(1.0, 20.0, ctrl_rate),
             scale: music::scale_notes(0, &PENTA, 48, 72),
             drift_wait: (sr * rng.range(40.0, 90.0)) as i64,
-            skip_req: false,
+            history: History::new(),
             kick: Kick::new(sr, seed32 | 1),
             sub: Sub::new(sr),
             pads: Pads::new(sr, 8, rng.next_u64()),
@@ -642,9 +643,8 @@ impl Focus {
                 self.trim.set(db(-1.5));
             }
         }
-        if self.bar_in_sec >= self.sec.bars || self.skip_req {
-            self.skip_req = false;
-            let s = self.plan_section();
+        if self.bar_in_sec >= self.sec.bars || self.history.pending.is_some() {
+            let s = self.history.advance(self.sec).unwrap_or_else(|| self.plan_section());
             self.apply_section(s);
         }
         if self.bar_in_sec > 0 && self.bar_in_sec % 8 == 0 && self.rng.chance(0.5) {
@@ -854,8 +854,8 @@ impl Generator for Focus {
         self.y.set(y.clamp(0.0, 1.0));
     }
 
-    fn skip(&mut self) {
-        self.skip_req = true;
+    fn skip(&mut self, direction: Direction) {
+        self.history.pending = Some(direction);
     }
 
     fn status(&self, st: &mut Status) {
@@ -969,11 +969,35 @@ mod tests {
     }
 
     #[test]
+    fn previous_restores_the_arrangement_on_the_bar_and_next_can_return() {
+        for relax in [false, true] {
+            let mut f = focus(10.0, 0.5, relax, 42);
+            run(&mut f, 0.5);
+            let first = f.sec;
+            f.skip(Direction::Next);
+            run(&mut f, 2.0);
+            let second = f.sec;
+            assert_ne!(first.root, second.root);
+            f.skip(Direction::Previous);
+            run(&mut f, 0.75);
+            assert_eq!(f.sec.root, second.root);
+            run(&mut f, 1.25);
+            assert_eq!(f.sec.root, first.root);
+            assert_eq!(f.sec.mel, first.mel);
+            assert_eq!(f.sec.kind, first.kind);
+            f.skip(Direction::Next);
+            run(&mut f, 2.0);
+            assert_eq!(f.sec.root, second.root);
+            assert_eq!(f.sec.mel, second.mel);
+        }
+    }
+
+    #[test]
     fn sections_rotate_roots() {
         let mut f = focus(10.0, 0.5, false, 7);
         let mut roots = vec![f.sec.root];
         for _ in 0..12 {
-            f.skip();
+            f.skip(Direction::Next);
             run(&mut f, 3.0);
             roots.push(f.sec.root);
         }

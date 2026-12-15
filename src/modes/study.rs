@@ -1,9 +1,10 @@
 //! Study: lo-fi beats. Endel's Study measured ~80 BPM, swung, very dark (≈ −16..−20 dB/oct), minor key.
 
+use super::History;
 use crate::dsp::fx::PingPong;
 use crate::dsp::reverb::Reverb;
 use crate::dsp::*;
-use crate::engine::{Generator, Status};
+use crate::engine::{Direction, Generator, Status};
 use crate::music::{self, MINOR_PENTA};
 use crate::rng::Rng;
 use crate::voices::*;
@@ -45,6 +46,7 @@ pub struct Study {
     y: Smooth,
     key: i32,
     prog: usize,
+    history: History<usize>,
     chord: usize,
     bars_on_prog: u32,
     part: Part,
@@ -95,6 +97,7 @@ impl Study {
             y: Smooth::new(y, 1.0, ctrl_rate),
             key,
             prog: rng.int(0, PROGS.len() as i32 - 1) as usize,
+            history: History::new(),
             chord: 3,
             bars_on_prog: 0,
             part: Part::Intro,
@@ -187,13 +190,20 @@ impl Study {
         }
         self.chord = (self.chord + 1) % 4;
         self.bars_on_prog += 1;
-        if self.chord == 0 && self.bars_on_prog >= 16 && self.rng.chance(0.5) {
+        let manual = self.history.pending.is_some();
+        if manual || (self.chord == 0 && self.bars_on_prog >= 16 && self.rng.chance(0.5)) {
+            self.chord = 0;
             self.bars_on_prog = 0;
-            let mut p = self.prog;
-            while p == self.prog {
-                p = self.rng.int(0, PROGS.len() as i32 - 1) as usize;
-            }
-            self.prog = p;
+            self.prog = self.history.advance(self.prog).unwrap_or_else(|| {
+                if manual {
+                    return (self.prog + 1) % PROGS.len();
+                }
+                let mut p = self.prog;
+                while p == self.prog {
+                    p = self.rng.int(0, PROGS.len() as i32 - 1) as usize;
+                }
+                p
+            });
         }
         self.set_chord();
     }
@@ -340,9 +350,8 @@ impl Generator for Study {
         self.y.set(y.clamp(0.0, 1.0));
     }
 
-    fn skip(&mut self) {
-        self.prog = (self.prog + 1) % PROGS.len();
-        self.bars_on_prog = 0;
+    fn skip(&mut self, direction: Direction) {
+        self.history.pending = Some(direction);
     }
 
     fn status(&self, st: &mut Status) {
@@ -374,3 +383,22 @@ const MINOR_KEYS: [&str; 12] = [
     "C minor", "C# minor", "D minor", "Eb minor", "E minor", "F minor", "F# minor", "G minor", "G# minor", "A minor",
     "Bb minor", "B minor",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previous_recalls_the_chord_progression() {
+        let mut s = Study::new(16_000.0, 1, 12.0, 0.5, 0.5, None);
+        s.on_bar();
+        let first = s.prog;
+        s.skip(Direction::Next);
+        s.on_bar();
+        assert_ne!(s.prog, first);
+        s.skip(Direction::Previous);
+        s.on_bar();
+        assert_eq!(s.prog, first);
+        assert_eq!(s.chord, 0);
+    }
+}

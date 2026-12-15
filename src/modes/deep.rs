@@ -1,16 +1,25 @@
 //! Deep: minimal techno for deep work. The reference (Endel's techno focus soundscape) measured
 //! ~120 BPM four-on-the-floor in C with a ducked rolling bass, 16th hats and a dotted percussion line.
 
+use super::History;
 use crate::dsp::fx::PingPong;
 use crate::dsp::reverb::Reverb;
 use crate::dsp::*;
-use crate::engine::{Generator, Status};
+use crate::engine::{Direction, Generator, Status};
 use crate::rng::Rng;
 use crate::voices::*;
 
 const CTRL: u32 = 64;
 const STAB: [f32; 5] = [48.0, 51.0, 55.0, 58.0, 62.0]; // Cm9
 const RIM_STEPS: [u32; 5] = [0, 3, 6, 10, 13];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rhythm {
+    rim: bool,
+    stab: bool,
+    shaker: bool,
+    roll16: bool,
+}
 
 pub struct Deep {
     sr: f32,
@@ -25,10 +34,8 @@ pub struct Deep {
     x: Smooth,
     y: Smooth,
     block_left: u32,
-    rim_on: bool,
-    stab_on: bool,
-    shaker_on: bool,
-    roll16: bool,
+    rhythm: Rhythm,
+    history: History<Rhythm>,
     breakdown_left: u32,
     next_breakdown: u64,
     filt_ph: f32,
@@ -68,10 +75,8 @@ impl Deep {
             x: Smooth::new(x, 1.0, ctrl_rate),
             y: Smooth::new(y, 1.0, ctrl_rate),
             block_left: 8,
-            rim_on: false,
-            stab_on: false,
-            shaker_on: true,
-            roll16: false,
+            rhythm: Rhythm { rim: false, stab: false, shaker: true, roll16: false },
+            history: History::new(),
             breakdown_left: 0,
             next_breakdown: rng.int(64, 96) as u64,
             filt_ph: rng.f32(),
@@ -117,19 +122,22 @@ impl Deep {
             self.breakdown_left = 8;
             self.next_breakdown = self.bar + self.rng.int(64, 112) as u64;
         }
-        if self.block_left == 0 {
+        let manual = self.history.pending.is_some();
+        if self.block_left == 0 || manual {
             self.block_left = 16;
-            let x = self.x.value;
-            if self.rng.chance(0.4) {
-                self.rim_on = !self.rim_on;
+            if let Some(rhythm) = self.history.advance(self.rhythm) {
+                self.rhythm = rhythm;
+            } else {
+                let previous = self.rhythm;
+                self.rhythm.rim ^= self.rng.chance(0.4);
+                self.rhythm.stab ^= self.rng.chance(0.4);
+                self.rhythm.shaker ^= self.rng.chance(0.3);
+                self.rhythm.roll16 = self.rng.chance(0.2 + 0.5 * self.x.value);
+                // An automatic block may repeat, but a requested skip should be audible.
+                if manual && self.rhythm == previous {
+                    self.rhythm.shaker = !previous.shaker;
+                }
             }
-            if self.rng.chance(0.4) {
-                self.stab_on = !self.stab_on;
-            }
-            if self.rng.chance(0.3) {
-                self.shaker_on = !self.shaker_on;
-            }
-            self.roll16 = self.rng.chance(0.2 + 0.5 * x);
         }
         self.block_left -= 1;
         self.bass_note = if self.rng.chance(0.85) { 36.0 } else { self.rng.pick(&[31.0, 34.0, 39.0]) };
@@ -146,7 +154,7 @@ impl Deep {
         if !bd && pos % 4 == 0 {
             self.kick.trigger(0.55, 165.0, 49.0, 0.2, 0.3, 0);
         }
-        if !(bd && self.breakdown_left > 4) && (pos % 4 == 2 || (self.roll16 && pos % 4 == 3)) {
+        if !(bd && self.breakdown_left > 4) && (pos % 4 == 2 || (self.rhythm.roll16 && pos % 4 == 3)) {
             let vel = if pos % 4 == 2 { 0.2 } else { 0.13 } * self.rng.range(0.85, 1.0);
             self.bass.play(self.bass_note, vel, 0.1, 0);
         }
@@ -158,15 +166,15 @@ impl Deep {
             let w = (self.rng.f32() * 2.0 * ms) as u32;
             self.hats.trigger(v, 0.012, self.rng.range(-0.6, 0.6), 10000.0, w);
         }
-        if self.shaker_on {
+        if self.rhythm.shaker {
             let v = if pos % 2 == 0 { 0.016 } else { 0.011 } * (0.5 + 0.8 * y);
             let w = (self.rng.f32() * 3.0 * ms) as u32;
             self.shaker.trigger(v, 0.03, self.rng.range(0.1, 0.7), 5500.0, w);
         }
-        if self.rim_on && !bd && RIM_STEPS.contains(&pos) {
+        if self.rhythm.rim && !bd && RIM_STEPS.contains(&pos) {
             self.rim.trigger(0.07 * (0.6 + 0.6 * x), &SnapParams::RIM, -0.3, 0);
         }
-        if self.stab_on && self.bar % 2 == 1 && pos == 6 {
+        if self.rhythm.stab && self.bar % 2 == 1 && pos == 6 {
             for (i, &n) in STAB.iter().enumerate() {
                 let pan = -0.3 + 0.15 * i as f32;
                 self.stab.play(n + 12.0, 0.035, pan, 0.22, (i as f32 * 0.004 * self.sr) as u32);
@@ -246,8 +254,8 @@ impl Generator for Deep {
         self.y.set(y.clamp(0.0, 1.0));
     }
 
-    fn skip(&mut self) {
-        self.block_left = 0;
+    fn skip(&mut self, direction: Direction) {
+        self.history.pending = Some(direction);
     }
 
     fn status(&self, st: &mut Status) {
@@ -267,5 +275,29 @@ impl Generator for Deep {
         st.y = self.y.target;
         st.x_labels = ("Fluid", "Structured");
         st.y_labels = ("Easy", "Intense");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previous_recalls_the_rhythm_at_the_next_bar() {
+        let mut d = Deep::new(16_000.0, 1, 12.0, 0.5, 0.5, None);
+        for _ in 0..32 {
+            let original = d.rhythm;
+            d.skip(Direction::Next);
+            d.on_bar();
+            let next = d.rhythm;
+            assert_ne!(next, original);
+            d.skip(Direction::Previous);
+            assert_eq!(d.rhythm, next);
+            d.on_bar();
+            assert_eq!(d.rhythm, original);
+            d.skip(Direction::Next);
+            d.on_bar();
+            assert_eq!(d.rhythm, next);
+        }
     }
 }

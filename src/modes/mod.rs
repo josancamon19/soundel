@@ -7,10 +7,44 @@ pub mod noise;
 pub mod study;
 pub mod tones;
 
+use std::collections::VecDeque;
+
 use clap::ValueEnum;
 
-use crate::engine::Generator;
+use crate::engine::{Direction, Generator};
 pub use noise::NoiseColor;
+
+/// Save musical patterns so the listener can revisit recent sections. Both buffers are
+/// allocated before the audio thread starts and share a limit of eight entries.
+struct History<T> {
+    past: VecDeque<T>,
+    future: Vec<T>,
+    pending: Option<Direction>,
+}
+
+impl<T> History<T> {
+    const LIMIT: usize = 8;
+
+    fn new() -> Self {
+        Self { past: VecDeque::with_capacity(Self::LIMIT), future: Vec::with_capacity(Self::LIMIT), pending: None }
+    }
+
+    /// At a bar boundary, recall an arrangement or return None to generate a fresh one.
+    fn advance(&mut self, current: T) -> Option<T> {
+        if let Some(Direction::Previous) = self.pending.take() {
+            if let Some(earlier) = self.past.pop_back() {
+                self.future.push(current);
+                return Some(earlier);
+            }
+            return Some(current);
+        }
+        if self.past.len() == Self::LIMIT {
+            self.past.pop_front();
+        }
+        self.past.push_back(current);
+        self.future.pop()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
@@ -60,6 +94,24 @@ mod tests {
     use super::*;
 
     const ALL: [Mode; 7] = [Mode::Focus, Mode::Study, Mode::Deep, Mode::Noise, Mode::Tones, Mode::Binaural, Mode::Relax];
+
+    #[test]
+    fn history_stops_at_the_oldest_kept_section_and_can_retrace_every_step() {
+        let mut history = History::new();
+        for i in 0..20 {
+            assert_eq!(history.advance(i), None);
+        }
+        for i in (13..=20).rev() {
+            history.pending = Some(Direction::Previous);
+            assert_eq!(history.advance(i), Some(i - 1));
+        }
+        history.pending = Some(Direction::Previous);
+        assert_eq!(history.advance(12), Some(12));
+        for i in 12..20 {
+            assert_eq!(history.advance(i), Some(i + 1));
+        }
+        assert_eq!(history.advance(20), None);
+    }
 
     fn params(seed: u64) -> ModeParams {
         ModeParams {

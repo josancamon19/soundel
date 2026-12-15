@@ -5,6 +5,8 @@ mod chimes;
 mod dancer;
 mod dsp;
 mod engine;
+#[cfg(target_os = "macos")]
+mod media;
 mod modes;
 mod music;
 mod pixels;
@@ -121,6 +123,10 @@ struct PlayOpts {
     /// No live panel (for background use); stop with Ctrl-C
     #[arg(long)]
     no_ui: bool,
+    /// Leave macOS Now Playing and AirPods controls to other apps
+    #[cfg(target_os = "macos")]
+    #[arg(long)]
+    no_media_controls: bool,
     /// Hide Claudia, who dances to the beat next to the panel
     #[arg(long)]
     no_dancer: bool,
@@ -258,22 +264,31 @@ fn play(mode: Mode, o: PlayOpts) -> Result<()> {
     let status = Arc::new(Mutex::new(Status::default()));
     let finished = Arc::new(AtomicBool::new(false));
     let _stream = output.start(session, rx, status.clone(), finished.clone())?;
-    let interactive = !o.no_ui && io::stdin().is_terminal() && io::stdout().is_terminal();
-    if interactive {
-        println!("soundel {} · {} · {:.1} kHz", mode_name(mode), device, sr as f32 / 1000.0);
-        if mode == Mode::Binaural {
-            println!("  binaural beats only work on headphones");
+    #[cfg(target_os = "macos")]
+    let controls = (!o.no_media_controls).then(|| media::Controls::new(&tx));
+    let run_ui = || {
+        let interactive = !o.no_ui && io::stdin().is_terminal() && io::stdout().is_terminal();
+        if interactive {
+            println!("soundel {} · {} · {:.1} kHz", mode_name(mode), device, sr as f32 / 1000.0);
+            if mode == Mode::Binaural {
+                println!("  binaural beats only work on headphones");
+            }
+            let ui_opts = ui::UiOpts {
+                dancer: !o.no_dancer,
+                visuals: !o.no_visuals,
+                dancer_delay: o.dancer_delay / 1000.0,
+            };
+            ui::interactive(&tx, &status, &finished, &ui_opts)
+        } else {
+            eprintln!("soundel: playing {} on {device} (Ctrl-C to stop)", mode_name(mode));
+            ui::headless(tx, &finished)
         }
-        let ui_opts = ui::UiOpts {
-            dancer: !o.no_dancer,
-            visuals: !o.no_visuals,
-            dancer_delay: o.dancer_delay / 1000.0,
-        };
-        ui::interactive(&tx, &status, &finished, &ui_opts)
-    } else {
-        eprintln!("soundel: playing {} on {device} (Ctrl-C to stop)", mode_name(mode));
-        ui::headless(tx, &finished)
+    };
+    #[cfg(target_os = "macos")]
+    if let Some(controls) = controls {
+        return controls.run(&status, run_ui);
     }
+    run_ui()
 }
 
 fn render_cmd(a: RenderArgs) -> Result<()> {

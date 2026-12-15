@@ -36,13 +36,34 @@ While playing:
 | ← → | Fluid ↔ Structured (noise: darker ↔ brighter) |
 | ↑ ↓ | Easy ↔ Intense (noise: still ↔ moving) |
 | + − | volume |
-| space | pause |
+| space or p | pause or resume |
+| b | previous section |
 | n | next section |
 | q | quit (fades out) |
 
 Useful options: `-x`/`-y` set the tunepad (0–1), `--hour` pretends it's another time of day,
 `--heart-rate 66` sets Focus to twice your resting heart rate, `--seed` reproduces a session,
 `--work/--break/--long-break/--rounds` shape the timer. `soundel --help` lists everything.
+
+## AirPods on macOS
+
+Soundel joins Now Playing automatically, even with `--no-ui`. When Soundel is the active
+player, use the [AirPods Pro stem controls](https://support.apple.com/guide/airpods/use-controls-and-gestures-with-your-airpods-devb2c431317/web)
+or your Mac's media keys.
+
+| Press | Action |
+|---|---|
+| Once | Pause or resume |
+| Twice | Move to the next section on the next bar |
+| Three times | Return to the previous section on the next bar |
+
+Focus and Relax recall arrangements, Study recalls chord progressions, and Deep recalls
+rhythms. Noise, Tones and Binaural play continuously and only offer playback controls.
+
+Pausing fades to silence and holds the music, Pomodoro timer and `--for` countdown.
+Soundel also honors pause and resume commands from Automatic Ear Detection. A media
+Stop leaves the session ready to resume. Press `q` or Ctrl-C to quit. To leave Now Playing
+to another app, run `soundel --no-media-controls`.
 
 ## Claudia
 
