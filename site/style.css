@@ -6,7 +6,6 @@
   color:#f8f5ff;
   --muted:#d0cadf;
   --lilac:#d5baff;
-  --black:#110c1d;
   --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
 }
 * { box-sizing:border-box }
@@ -21,19 +20,15 @@ button { border:0; padding:0; background:none; touch-action:manipulation }
 svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6 }
 .stage { position:absolute; inset:0; z-index:-1; overflow:hidden }
 .stage canvas { display:block; width:100%; height:100%; image-rendering:pixelated }
-.toolbar,.controls,.scenes,.toolbar button,.playback,.timer { display:flex; align-items:center }
-.toolbar { padding:clamp(14px,2.7vh,28px) clamp(18px,3vw,60px) 0; font-size:14px; font-weight:550 }
-.controls,.install,#mini { border-radius:28px; color:#f2edf9; border:1px solid #ffffff34; background:#0d0a17f5; min-height:46px }
-.controls { padding:3px 4px }
-.toolbar button { min-height:38px; padding:0 13px; border-radius:21px; gap:7px; color:#d6d1e6 }
-.toolbar button:hover,.timer:hover { background:#2b253e; color:white }
-.toolbar button[aria-pressed="true"] { color:var(--black); background:var(--lilac) }
-#motion,#expand { width:40px; padding:0; justify-content:center }
-#motion:not(.stopped) .play,#motion.stopped .pause,#listen:not(.active) .pause,#listen.active .play,
-body:not(.immersive) .leave,.immersive .enter,body:not(.immersive) #mini { display:none }
-.scenes { gap:2px }
-.scenes::before,.scenes::after { content:""; height:18px; width:1px; background:#433c55; margin:0 6px }
-.toolbar .install,#mini { margin-left:auto; padding:0 18px; min-height:46px; border-radius:24px; color:#f8f5ff }
+.toolbar,.toolbar button,.playback,.timer { display:flex; align-items:center }
+.toolbar { justify-content:flex-end; gap:8px; padding:clamp(14px,2.7vh,28px) clamp(18px,3vw,60px) 0; font-size:14px; font-weight:550 }
+.toolbar button { min-height:46px; padding:0 18px; gap:7px; border-radius:24px; border:1px solid #ffffff34; background:#0d0a17f5 }
+.toolbar button:not(.install):hover,.timer:hover,.visuals button:hover { background:#2b253e; color:white }
+.toolbar .install { background:var(--lilac); color:#1b0e2d; font-weight:680; box-shadow:0 3px #7350a7,0 4px 16px #09051088 }
+.toolbar .install svg { stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.toolbar .install:hover { background:#ebdcff }
+.toolbar .install:active { transform:translateY(2px); box-shadow:0 1px #7350a7 }
+#listen:not(.active) .pause,#listen.active .play,body:not(.immersive) #mini,body:not(.immersive) #exit { display:none }
 main { display:grid; align-content:center; justify-items:center; padding:20px 0; min-width:0; grid-template-columns:minmax(0,1fr) }
 #dancer { height:clamp(145px,27vh,310px); width:100%; display:grid; place-items:center }
 .fallback { height:100%; max-height:inherit; width:auto; image-rendering:pixelated }
@@ -54,6 +49,12 @@ h1 span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:i
 #listen:hover { background:#e8d7ff }
 #listen:active { transform:scale(.96) }
 #listen svg { width:30px; height:30px }
+#listen[aria-busy="true"] { position:relative }
+#listen[aria-busy="true"]::after { content:""; position:absolute; inset:-5px; border:2px solid #d5baff44; border-top-color:var(--lilac); border-radius:50% }
+@keyframes loading { to { transform:rotate(1turn) } }
+@media (prefers-reduced-motion:no-preference) {
+  #listen[aria-busy="true"]::after { animation:loading .8s linear infinite }
+}
 .timer { justify-self:end; gap:5px; position:relative; cursor:pointer; font-size:13px; color:var(--muted); padding:6px; border-radius:6px }
 .timer select { position:absolute; inset:0; width:100%; height:100%; opacity:0 }
 .timer.counting { color:var(--lilac); background:#36294f }
@@ -83,32 +84,39 @@ dialog::backdrop { background:#03020acc }
 dialog form { float:right }
 dialog form button { display:grid; place-items:center; border-radius:50%; width:34px; height:34px; font-size:23px; line-height:1; background:#312b43 }
 dialog h2 { font-size:22px; letter-spacing:-.03em }
+#install { scroll-margin-top:32px }
 dialog p { color:var(--muted); margin:16px 0; font-size:15px; line-height:1.65 }
 dialog p:last-child { margin-bottom:0 }
+.visuals { display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; font-size:14px }
+.visuals button,.visuals select { border:1px solid #473a61; border-radius:8px; background:#211b31; padding:8px; min-height:40px }
 dl { display:grid; grid-template-columns:1fr auto; gap:9px; font-size:14px }
 dd { text-align:right; margin:0 }
 kbd,code { font:.94em/1.6 var(--mono) }
 kbd { background:#31293f; padding:2px 6px; border-radius:5px; color:#faf4ff }
 summary { font-size:14px; font-weight:520; color:var(--lilac); cursor:pointer; padding:3px 0 }
 summary:hover { color:white }
+.steps { list-style:none; padding:0; margin:22px 0; counter-reset:step }
+.steps li { counter-increment:step }
+.steps li + li { margin-top:20px }
+.steps h3 { display:flex; align-items:center; gap:10px; margin:0; font-size:16px; font-weight:650 }
+.steps h3::before { content:counter(step); display:grid; place-items:center; width:26px; height:26px; border-radius:50%; font-size:14px; background:#3b2a58; color:#ebdfff }
+.steps p { margin:5px 0 10px 36px; font-size:14px }
+.steps .command { margin-left:36px }
+#source { border-top:1px solid #403852; padding-top:14px }
 .command { display:flex; align-items:center; justify-content:space-between; gap:14px; background:#211b31; border:1px solid #473a61; padding:12px 12px 12px 16px; border-radius:14px }
 .command code { color:#f4ecff; overflow-wrap:anywhere; text-wrap:pretty; font-size:14px }
-.command code::before { content:"$ "; color:#cb9bff; user-select:none }
 .command button { min-height:42px; font-size:14px; background:var(--lilac); color:#201335; padding:9px 16px; border-radius:8px; font-weight:650; flex:none }
 .command button:hover { background:#e3d7ff }
 @media (max-width:740px) {
   .toolbar { padding:14px 12px 0 }
-  .scenes span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-  .toolbar button,#expand,#motion { padding:0; justify-content:center; width:38px; height:40px }
-  .controls { padding:2px }
-  .scenes::before,.scenes::after { margin:0 2px }
-  .toolbar .install,#mini { font-size:13px; padding:0 12px; width:auto; gap:5px }
+  .toolbar button { font-size:13px; padding:0 12px; gap:5px }
+  .steps .command { margin-left:0 }
   .command { padding:10px; gap:10px }
   .command code { font-size:13px }
   .command button { padding:9px 12px }
 }
 @media (max-width:520px) {
-  .mac { display:none }
+  .steps p { margin:7px 0 10px }
   .player { padding:14px 16px 16px; border-radius:20px; font-size:13px }
   .transport { margin:16px 0 14px }
   .mix { column-gap:10px; grid-template-columns:auto 1fr 45px }
@@ -132,8 +140,9 @@ summary:hover { color:white }
 }
 @media (max-width:359px) {
   .toolbar { padding-inline:8px }
-  .toolbar button,#expand,#motion { width:34px }
-  .toolbar .install,#mini { width:auto; padding:0 9px }
+  .toolbar button { padding:0 9px }
+  .command { flex-wrap:wrap }
+  .command button { width:100% }
   .player { width:calc(100% - 20px); padding-inline:12px }
   .modes { gap:0 }
   .playback button { width:32px }

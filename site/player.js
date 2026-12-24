@@ -32,6 +32,7 @@ function setState(value, message = '') {
   const loading = state === 'loading';
   const label = loading ? 'Cancel loading' : playing ? 'Pause' : state === 'paused' ? 'Resume' : 'Play';
   listen.classList.toggle('active', playing || loading);
+  listen.setAttribute('aria-busy', String(loading));
   listen.title = label + ' (Space)';
   listen.setAttribute('aria-label', label);
   status.textContent = message;
@@ -115,14 +116,17 @@ function scheduleEnd() {
 
 async function start() {
   const id = ++request;
-  const key = mode === 'noise' ? colors[color].toLowerCase() : mode;
   const switching = state === 'playing';
-  if (switching) status.textContent = '';
-  else setState('loading', 'Loading sound…');
   try {
-    // Resume directly inside the visitor's click or key event, before any fetch.
     if (!context) setupAudio();
-    const [, buffer] = await Promise.all([context.resume(), recording(key)]);
+    // Autoplay can stay suspended until a gesture. Leave Play usable and
+    // the grid moving while we wait, and let a later Play or Stop win.
+    if (context.state !== 'running') await context.resume();
+    if (id !== request) return;
+    if (switching) status.textContent = '';
+    else setState('loading');
+    const key = mode === 'noise' ? colors[color].toLowerCase() : mode;
+    const buffer = await recording(key);
     if (id !== request) return;
     const at = context.currentTime + 0.025;
     if (!switching) startedAt = at - held;
@@ -147,19 +151,18 @@ async function start() {
         artist: 'Soundel'
       });
     }
-  } catch {
-    if (id !== request) return;
-    pause();
-    setState('paused', 'Couldn’t load this sound. Press Play to retry.');
+  } catch (error) {
+    if (id !== request || error.name === 'NotAllowedError') return;
+    pause(!switching && !held, 'Couldn’t load this sound. Press Play to retry.');
   }
 }
 
-function pause(reset = false) {
+function pause(reset = false, message = '') {
   ++request;
   held = reset ? 0 : playback().time;
   if (context) retire(context.currentTime, 0.065);
   if (reset) deadline = Number(timer.value) * 60;
-  setState(reset ? 'ready' : 'paused');
+  setState(reset ? 'ready' : 'paused', message);
   renderClock();
 }
 
@@ -188,8 +191,7 @@ function step(direction) {
 function renderClock() {
   const elapsed = playback().time;
   if (state === 'playing' && deadline && elapsed >= deadline) {
-    pause(true);
-    status.textContent = 'Timer finished';
+    pause(true, 'Timer finished');
     return;
   }
   const seconds = deadline ? Math.max(0, Math.ceil(deadline - elapsed)) : Math.floor(elapsed);
@@ -254,3 +256,7 @@ timer.value = '0';
 structure.value = definition;
 updateMix();
 setInterval(renderClock, 250);
+if (window.AudioContext && !['#install', '#source'].includes(location.hash) &&
+    navigator.getAutoplayPolicy?.('audiocontext') !== 'disallowed') {
+  start();
+}

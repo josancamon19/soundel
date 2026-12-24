@@ -27,7 +27,7 @@ Open [the preview](http://127.0.0.1:8080/). The installation command always targ
 - `soundel-mac.tar.gz` contains both CPU architectures in one ad hoc signed executable, the MIT license and third-party notices. The binary is built from the locked dependencies and has no Apple notarization.
 - `install.sh` includes the SHA-256 of that archive. The script verifies the download before extracting it, checks the local signature and installs without modifying shell startup files. The checksum guards against a mismatched download. The installer and archive share a host.
 - `stage.wasm` draws [Claudia's sprite](../src/dancer.rs) and [the terminal backgrounds](../src/visuals.rs). Grid runs on load unless reduced motion is enabled. The animation follows the playback clock while the player is running.
-- `audio/` holds the loops. The browser requests the selected recording when the listener presses Play. It caches decoded audio for the current page, crossfades on switches, and uses live equalization for intensity and structure.
+- `audio/` holds the loops. Focus starts on open when the browser allows autoplay. Otherwise the player waits for Play. Direct links to the installer open silently. The player caches decoded audio for the current page, crossfades on switches, and uses live equalization for intensity and structure.
 
 Most notices come from the packages in Cargo's local registry. The two workspace license files are from [objc2](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md) and [dasp_sample](https://github.com/RustAudio/sample/blob/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-MIT).
 

@@ -29,10 +29,6 @@ install_soundel() (
   mkdir -p "$share"
   mv -f "$temp/LICENSE" "$temp/THIRD-PARTY-NOTICES.txt" "$share/"
   mv -f "$temp/soundel" "$bin/soundel"
-  printf 'Installed Soundel in ~/.local/bin.\n'
-  case ":${PATH:-}:" in
-    *":$bin:"*) printf 'Start a session with  soundel focus --timer\n' ;;
-    *) printf 'Start a session with  ~/.local/bin/soundel focus --timer\n' ;;
-  esac
+  printf 'Soundel is installed. To start listening, run\n\n  ~/.local/bin/soundel\n\n'
 )
 install_soundel

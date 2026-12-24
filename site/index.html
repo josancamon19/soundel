@@ -18,30 +18,11 @@
     <canvas aria-hidden="true" hidden></canvas>
   </div>
   <header class="toolbar">
-    <div class="controls" hidden>
-      <button id="motion" type="button" aria-label="Pause animation" title="Pause animation">
-        <svg class="pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4v12m8-12v12" stroke-width="4"/></svg>
-        <svg class="play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z" fill="currentColor"/></svg>
-      </button>
-      <div class="scenes" role="group" aria-label="Animation background">
-        <button type="button" data-scene="1" aria-pressed="true" title="Grid">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zm10 0h6v6h-6zM2 12h6v6H2zm10 0h6v6h-6z"/></svg> <span>Grid</span>
-        </button>
-        <button type="button" data-scene="0" aria-pressed="false" title="Rings">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4"/></svg> <span>Rings</span>
-        </button>
-        <button type="button" data-scene="2" aria-pressed="false" title="Waves">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 7q4-6 9 0t9 0M1 13q4-6 9 0t9 0"/></svg> <span>Waves</span>
-        </button>
-      </div>
-      <button id="expand" type="button" aria-label="Full screen" title="Full screen">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path class="enter" d="M2 8V2h6m4 0h6v6M2 12v6h6m4 0h6v-6"/><path class="leave" d="M8 2v6H2m10-6v6h6M2 12h6v6m4 0v-6h6"/></svg>
-      </button>
-    </div>
     <button id="mini" type="button">Play sound</button>
-    <button data-dialog="download" class="install" type="button">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M2 13v4h16v-4"/></svg>
-      <span>Install<span class="mac"> for Mac</span></span>
+    <button id="exit" type="button">Exit full screen</button>
+    <button data-dialog="download" class="install" type="button" aria-haspopup="dialog">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M2 13v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      Install for Mac
     </button>
   </header>
 
@@ -119,20 +100,43 @@
       <dt>Stop and reset the clock</dt><dd><kbd>Q</kbd></dd>
     </dl>
     <p>Intensity changes the brightness of the sound. Structure brings details forward or softens them. In Noise, slide from deep to blue noise. The timer fades the sound out at the end.</p>
-    <p>Choose Grid, Rings or Waves to change the background. The animation has its own pause button. Press <kbd>Esc</kbd> to leave full screen.</p>
+    <div class="visuals" hidden>
+      <label for="scene">Background</label>
+      <select id="scene" autocomplete="off">
+        <option value="1">Grid</option>
+        <option value="0">Rings</option>
+        <option value="2">Waves</option>
+      </select>
+      <button id="motion" type="button">Pause animation</button>
+      <button id="expand" type="button">Full screen</button>
+    </div>
     <p><a href="https://github.com/josancamon19/soundel#readme">How Soundel works</a> · <a href="/Inter-LICENSE.txt">Inter license</a></p>
   </dialog>
 
   <dialog id="download" aria-labelledby="install">
     <form method="dialog"><button aria-label="Close installer">×</button></form>
     <h2 id="install">Install for Mac</h2>
-    <p>For offline playback and continuously generated soundscapes, paste this into Terminal on macOS 13 or later. Works on Apple silicon and Intel.</p>
-    <div class="command"><code>curl -fsSL https://soundel.web.app/<wbr>install.sh | sh</code><button type="button" aria-label="Copy Mac install command">Copy</button></div>
-    <p>Run <code>~/.local/bin/soundel</code> to start. Use a dark terminal at least 65 columns wide and 16 rows tall to see Claudia.</p>
-    <p><a href="/install.sh">View installer</a> · <a href="/THIRD-PARTY-NOTICES.txt">CLI notices</a></p>
+    <p>Listen offline on macOS 13 or later. Supports Apple silicon and Intel.</p>
+    <ol class="steps">
+      <li>
+        <h3>Open Terminal</h3>
+        <p>Press <kbd>⌘ Space</kbd>, type <strong>Terminal</strong> and press <kbd>Return</kbd>.</p>
+      </li>
+      <li>
+        <h3>Install Soundel</h3>
+        <p>Paste this into Terminal and press <kbd>Return</kbd>.</p>
+        <div class="command"><code>curl -fsSL https://soundel.web.app/<wbr>install.sh | sh</code><button type="button" aria-label="Copy Mac install command">Copy</button></div>
+      </li>
+      <li>
+        <h3>Start Soundel</h3>
+        <p>Run this whenever you want to listen.</p>
+        <div class="command"><code>~/.local/bin/soundel</code><button type="button" aria-label="Copy launch command">Copy</button></div>
+      </li>
+    </ol>
     <details id="source">
-      <summary>Download or build from source</summary>
-      <p>The installer checks the <a href="/SHA256SUMS.txt">SHA-256 checksum</a> and leaves your shell settings alone.</p>
+      <summary>Installer details and source code</summary>
+      <p>Use a dark terminal at least 65 columns wide and 16 rows tall to see Claudia.</p>
+      <p>The <a href="/install.sh">installer</a> checks the <a href="/SHA256SUMS.txt">SHA-256 checksum</a> and leaves your shell settings alone. <a href="/THIRD-PARTY-NOTICES.txt">CLI notices</a></p>
       <p><a href="/soundel-mac.tar.gz" download>Download the universal Mac archive</a>. The binary is ad hoc signed and hasn’t been notarized by Apple.</p>
       <p>To compile the <a href="https://github.com/josancamon19/soundel">source</a> with <a href="https://www.rust-lang.org/tools/install">Cargo</a>, run this command.</p>
       <div class="command"><code>cargo install --locked --git https://github.com/<wbr>josancamon19/<wbr>soundel --root ~/.local</code><button type="button" aria-label="Copy Cargo install command">Copy</button></div>

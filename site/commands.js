@@ -10,12 +10,17 @@ for (const dialog of document.querySelectorAll('dialog')) {
   });
 }
 const download = document.querySelector('#download');
+const source = document.querySelector('#source');
 function openInstallLink() {
   if (!['#install', '#source'].includes(location.hash)) return;
+  source.open = location.hash === '#source';
   if (!download.open) download.showModal();
-  document.querySelector('#source').open = location.hash === '#source';
+  if (source.open) source.scrollIntoView({ block: 'start' });
+  else download.scrollTop = 0;
 }
 download.addEventListener('close', () => {
+  source.open = false;
+  download.scrollTop = 0;
   if (['#source', '#install'].includes(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 });
 openInstallLink();

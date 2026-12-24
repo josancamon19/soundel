@@ -4,11 +4,11 @@ async function mount() {
   const stage = document.querySelector('.stage');
   const canvas = stage.querySelector('canvas');
   const dancer = document.querySelector('#dancer');
-  const controls = document.querySelector('.controls');
+  const visuals = document.querySelector('.visuals');
+  const scene = document.querySelector('#scene');
   const toggle = document.querySelector('#motion');
   const expand = document.querySelector('#expand');
   const mini = document.querySelector('#mini');
-  const scenes = [...document.querySelectorAll('.scenes button')];
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const ctx = canvas.getContext('2d');
   if (!ctx || !window.WebAssembly) return;
@@ -17,8 +17,9 @@ async function mount() {
   if (!response.ok) throw new Error('Could not load the terminal visuals.');
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
   const { memory, draw } = instance.exports;
+  // Always open on Grid, even if the browser restored a previous selection.
+  scene.selectedIndex = 0;
   let seconds = reduced.matches ? 2.15 : 0.16;
-  let scene = 1;
   let enabled = !reduced.matches;
   let running;
   let animation;
@@ -30,7 +31,7 @@ async function mount() {
     const { state, mode, time, structure, intensity } = playback();
     const position = state === 'ready' || state === 'loading' ? seconds : time;
     const pulse = mode === 'focus' || mode === 'reading';
-    const pointer = draw(width, height, col, row, scene, seconds, position, pulse,
+    const pointer = draw(width, height, col, row, Number(scene.value), seconds, position, pulse,
       structure, intensity, reset);
     if (!pointer) throw new Error('Unsupported stage size.');
     const pixels = new Uint8ClampedArray(memory.buffer, pointer, width * height * 4);
@@ -63,38 +64,33 @@ async function mount() {
     cancelAnimationFrame(animation);
     lastTime = undefined;
     if (running && !document.hidden) animation = requestAnimationFrame(tick);
-    const label = running ? 'Pause animation' : 'Resume animation';
-    toggle.title = label;
-    toggle.setAttribute('aria-label', label);
-    toggle.classList.toggle('stopped', !running);
+    toggle.textContent = running ? 'Pause animation' : 'Resume animation';
     mini.textContent = ['playing', 'loading'].includes(playback().state) ? 'Pause sound' : 'Play sound';
   }
 
   function immersive(active) {
     document.body.classList.toggle('immersive', active);
-    expand.title = active ? 'Exit full screen' : 'Full screen';
-    expand.setAttribute('aria-label', expand.title);
     resize();
   }
 
   expand.addEventListener('click', async () => {
-    const enter = !document.body.classList.contains('immersive');
-    immersive(enter);
+    document.querySelector('#help').close();
+    immersive(true);
     try {
-      if (enter && document.fullscreenEnabled) await document.documentElement.requestFullscreen();
-      if (!enter && document.fullscreenElement) await document.exitFullscreen();
+      if (document.fullscreenEnabled) await document.documentElement.requestFullscreen();
     } catch { /* The CSS view also works when native fullscreen is unavailable. */ }
   });
+  function exitFullscreen() {
+    immersive(false);
+    if (document.fullscreenElement) document.exitFullscreen();
+  }
+  document.querySelector('#exit').addEventListener('click', exitFullscreen);
   document.addEventListener('fullscreenchange', () => immersive(!!document.fullscreenElement));
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && document.body.classList.contains('immersive')) immersive(false);
+    if (event.key === 'Escape' && document.body.classList.contains('immersive')) exitFullscreen();
   });
   mini.onclick = () => document.querySelector('#listen').click();
-  scenes.forEach(button => button.addEventListener('click', () => {
-    scene = Number(button.dataset.scene);
-    scenes.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-    paint(!running);
-  }));
+  scene.addEventListener('change', () => paint(!running));
   toggle.addEventListener('click', () => {
     enabled = running = !running;
     sync();
@@ -113,7 +109,7 @@ async function mount() {
   running = enabled && playback().state !== 'paused';
   resize();
   document.querySelector('.fallback').remove();
-  canvas.hidden = controls.hidden = false;
+  canvas.hidden = visuals.hidden = false;
   const observer = new ResizeObserver(resize);
   observer.observe(stage);
   observer.observe(dancer);
