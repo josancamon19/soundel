@@ -10,6 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 out="$tmp/hosting"
 mkdir -p "$out" "$tmp/package"
 cp -R site/. "$out/"
+python3 scripts/prepare-loops.py "$out/audio"
 cargo build --locked --release --bin soundel --target aarch64-apple-darwin --target x86_64-apple-darwin
 cargo metadata --locked --format-version=1 --filter-platform aarch64-apple-darwin > "$tmp/packages.json"
 bin="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["target_directory"])' "$tmp/packages.json")"

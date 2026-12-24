@@ -1,4 +1,4 @@
-//! A silent preview. Import the terminal's drawing code directly, without
+//! Import the terminal's drawing code directly, without
 //! linking the CLI, playback engine, platform integrations or sound generators.
 #![allow(dead_code)]
 #[path = "../src/dancer.rs"]
@@ -29,26 +29,20 @@ thread_local! {
 
 // Use the same sample positions and cues as the CLI's visual tests.
 // The preview clock only controls the sprite and background.
-fn snapshot(scene: u32) -> Status {
-    let (mode, section, bpm) = match scene {
-        1 => ("focus", "pulse", 120.0),
-        2 => ("focus", "float", 0.0),
-        3 => ("study", "beat", 80.0),
-        4 => ("deep", "groove", 122.0),
-        5 => ("noise", "brown", 0.0),
-        6 => ("relax", "float", 0.0),
-        7 => ("reading", "arpeggios", 120.0),
-        8 => ("tones", "", 0.0),
-        9 => ("binaural", "", 0.0),
-        _ => ("focus", "groove", 120.0),
-    };
+fn snapshot(scene: u32, pulse: bool, structure: f32, intensity: f32) -> Status {
     let mut st = Status {
-        mode,
-        section,
-        bpm,
+        mode: "focus",
+        section: match scene {
+            0 => "groove",
+            2 => "float",
+            _ => "pulse",
+        },
+        x: structure,
+        y: intensity,
         ..Status::default()
     };
-    if bpm > 0.0 {
+    if pulse {
+        st.bpm = 120.0;
         st.kick = 0x1111;
         st.snap = 1 << 4 | 1 << 12;
         st.groove = 1.0;
@@ -57,9 +51,8 @@ fn snapshot(scene: u32) -> Status {
 }
 
 // Keep the CLI's one-pixel gap around the silhouette. Its renderer positions
-// Claudia at the left edge of the panel, so center that part on the web stage.
-fn center(px: &mut Pixels, sprite: &dancer::Sprite) {
-    let (x0, y0) = ((px.w - dancer::W) / 2, (px.h - sprite.len()) / 2);
+// Claudia at the left edge, so translate her to the web layout's stage.
+fn place(px: &mut Pixels, sprite: &dancer::Sprite, x0: usize, y0: usize) {
     let mut tile = Pixels::new(dancer::W, sprite.len());
     for y in 0..tile.h {
         for x in 0..tile.w {
@@ -76,8 +69,20 @@ fn center(px: &mut Pixels, sprite: &dancer::Sprite) {
 
 /// Returns an RGBA buffer in WebAssembly memory, valid until the next draw.
 #[no_mangle]
-pub extern "C" fn draw(w: usize, h: usize, scene: u32, seconds: f64, reset: bool) -> *const u8 {
-    if !(dancer::W..=512).contains(&w) || !(dancer::ROWS * 2..=128).contains(&h) {
+pub extern "C" fn draw(
+    w: usize,
+    h: usize,
+    col: usize,
+    row: usize,
+    scene: u32,
+    seconds: f64,
+    playback: f64,
+    pulse: bool,
+    structure: f32,
+    intensity: f32,
+    reset: bool,
+) -> *const u8 {
+    if !(dancer::W..=512).contains(&w) || !(dancer::ROWS * 2..=256).contains(&h) {
         return std::ptr::null();
     }
     STAGE.with(|cell| {
@@ -85,11 +90,16 @@ pub extern "C" fn draw(w: usize, h: usize, scene: u32, seconds: f64, reset: bool
         if reset {
             stage.backdrop = Visuals::new();
         }
+        let left = col.min(w - dancer::W);
+        let top = row.min(h - dancer::ROWS * 2);
         let layout = Layout {
             w,
             h,
-            stage: ((w - 1) as f32 / 2.0, (h - 1) as f32 / 2.0),
-            // The browser draws the text below the picture.
+            stage: (
+                (left + dancer::W / 2) as f32,
+                top as f32 + dancer::ROWS as f32 - 0.5,
+            ),
+            // The browser shades the area behind the controls.
             text: Rect {
                 x0: -10.0,
                 x1: -10.0,
@@ -97,13 +107,18 @@ pub extern "C" fn draw(w: usize, h: usize, scene: u32, seconds: f64, reset: bool
                 y1: -10.0,
             },
         };
-        let status = snapshot(scene);
-        let position = seconds * status.bpm as f64 / 60.0;
+        let status = snapshot(scene, pulse, structure, intensity);
+        let position = playback * status.bpm as f64 / 60.0;
         // Start with a fully lit backdrop while preserving Claudia's greeting.
         let mut pixels = stage
             .backdrop
             .render(&status, position, seconds + 1.5, &layout);
-        center(&mut pixels, &dancer::frame(&status, position, seconds));
+        place(
+            &mut pixels,
+            &dancer::frame(&status, position, seconds),
+            left,
+            top,
+        );
         stage.rgba.resize(w * h * 4, 0);
         for (index, rgba) in stage.rgba.chunks_exact_mut(4).enumerate() {
             let color = match pixels.get(index % w, index / w) {

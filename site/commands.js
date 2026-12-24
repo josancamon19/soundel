@@ -1,24 +1,25 @@
-const mode = document.querySelector('#mode');
-const duration = document.querySelector('#length');
-const source = document.querySelector('#source');
-function revealSource() {
-  if (location.hash === '#source') source.open = true;
+for (const button of document.querySelectorAll('[data-dialog]')) {
+  button.addEventListener('click', () => document.getElementById(button.dataset.dialog).showModal());
 }
-revealSource();
-window.addEventListener('hashchange', revealSource);
-
-function updateCommand() {
-  const session = document.querySelector('#session');
-  const flags = document.createElement('span');
-  flags.textContent = duration.value;
-  session.replaceChildren('~/.local/bin/soundel ' + mode.value);
-  if (duration.value) session.append(' ', flags);
-  session.nextElementSibling.textContent = 'Copy';
-  session.nextElementSibling.setAttribute('aria-label', 'Copy session command');
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right ||
+        event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+  });
 }
-mode.addEventListener('change', updateCommand);
-duration.addEventListener('change', updateCommand);
-updateCommand();
+const download = document.querySelector('#download');
+function openInstallLink() {
+  if (!['#install', '#source'].includes(location.hash)) return;
+  if (!download.open) download.showModal();
+  document.querySelector('#source').open = location.hash === '#source';
+}
+download.addEventListener('close', () => {
+  if (['#source', '#install'].includes(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+});
+openInstallLink();
+window.addEventListener('hashchange', openInstallLink);
 
 for (const button of document.querySelectorAll('.command button')) {
   const code = button.previousElementSibling;

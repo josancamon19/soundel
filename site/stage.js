@@ -1,39 +1,51 @@
-// Only the CLI's pixel renderer is compiled for the web. No audio or account.
-(async () => {
+import { playback } from './player.js';
+
+async function mount() {
   const stage = document.querySelector('.stage');
   const canvas = stage.querySelector('canvas');
+  const dancer = document.querySelector('#dancer');
   const controls = document.querySelector('.controls');
   const toggle = document.querySelector('#motion');
+  const expand = document.querySelector('#expand');
+  const mini = document.querySelector('#mini');
   const scenes = [...document.querySelectorAll('.scenes button')];
-  const sound = document.querySelector('#mode');
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const ctx = canvas.getContext('2d');
   if (!ctx || !window.WebAssembly) return;
 
   const response = await fetch('/stage.wasm');
-  if (!response.ok) throw new Error('Could not load the terminal preview.');
+  if (!response.ok) throw new Error('Could not load the terminal visuals.');
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
   const { memory, draw } = instance.exports;
   let seconds = reduced.matches ? 2.15 : 0.16;
-  let scene = Number(sound.selectedOptions[0].dataset.scene);
-  let running = !reduced.matches;
-  let visible = true;
-  let animation = 0;
+  let scene = 1;
+  let enabled = !reduced.matches;
+  let running;
+  let animation;
   let lastTime;
+  let col, row;
 
   function paint(reset = false) {
     const { width, height } = canvas;
-    const pointer = draw(width, height, scene, seconds, reset);
-    if (!pointer) throw new Error('Unsupported preview size.');
+    const { state, mode, time, structure, intensity } = playback();
+    const position = state === 'ready' || state === 'loading' ? seconds : time;
+    const pulse = mode === 'focus' || mode === 'reading';
+    const pointer = draw(width, height, col, row, scene, seconds, position, pulse,
+      structure, intensity, reset);
+    if (!pointer) throw new Error('Unsupported stage size.');
     const pixels = new Uint8ClampedArray(memory.buffer, pointer, width * height * 4);
     ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
   }
 
   function resize() {
-    // Keep the dancer centered on whole terminal pixels at every width.
-    canvas.height = 50;
-    const columns = Math.round(stage.clientWidth * canvas.height / stage.clientHeight);
-    canvas.width = Math.min(511, Math.max(23, columns | 1));
+    // Preserve square CLI pixels across the viewport, even in landscape.
+    const field = stage.getBoundingClientRect();
+    const box = dancer.getBoundingClientRect();
+    const scale = Math.max(1, box.height / 26, field.width / 511, field.height / 256);
+    canvas.width = Math.max(23, Math.round(field.width / scale) | 1);
+    canvas.height = Math.max(26, Math.round(field.height / scale));
+    col = Math.max(0, Math.round((box.left + box.width / 2 - field.left) / scale - 11.5));
+    row = Math.max(0, Math.round((box.top + box.height / 2 - field.top) / scale - 13));
     paint();
   }
 
@@ -50,36 +62,65 @@
   function sync() {
     cancelAnimationFrame(animation);
     lastTime = undefined;
-    if (running && visible && !document.hidden) animation = requestAnimationFrame(tick);
+    if (running && !document.hidden) animation = requestAnimationFrame(tick);
     const label = running ? 'Pause animation' : 'Resume animation';
     toggle.title = label;
     toggle.setAttribute('aria-label', label);
     toggle.classList.toggle('stopped', !running);
+    mini.textContent = ['playing', 'loading'].includes(playback().state) ? 'Pause sound' : 'Play sound';
   }
 
-  function selectScene(id) {
-    scene = id;
-    const selected = [0, 4].includes(id) ? 0 : [1, 3, 7].includes(id) ? 1 : 2;
-    scenes.forEach((button, i) => button.setAttribute('aria-pressed', String(i === selected)));
-    // When the clock is stopped, show the destination without a crossfade.
-    paint(!running || !visible);
+  function immersive(active) {
+    document.body.classList.toggle('immersive', active);
+    expand.title = active ? 'Exit full screen' : 'Full screen';
+    expand.setAttribute('aria-label', expand.title);
+    resize();
   }
 
-  resize();
-  selectScene(scene);
-  stage.querySelector('.fallback').remove();
-  canvas.hidden = controls.hidden = false;
-  toggle.addEventListener('click', () => { running = !running; sync(); });
-  scenes.forEach(button => button.addEventListener('click', () => selectScene(Number(button.dataset.scene))));
-  sound.addEventListener('change', () => selectScene(Number(sound.selectedOptions[0].dataset.scene)));
-  reduced.addEventListener('change', () => { running = !reduced.matches; sync(); });
-  document.addEventListener('visibilitychange', sync);
-  new ResizeObserver(resize).observe(stage);
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
+  expand.addEventListener('click', async () => {
+    const enter = !document.body.classList.contains('immersive');
+    immersive(enter);
+    try {
+      if (enter && document.fullscreenEnabled) await document.documentElement.requestFullscreen();
+      if (!enter && document.fullscreenElement) await document.exitFullscreen();
+    } catch { /* The CSS view also works when native fullscreen is unavailable. */ }
+  });
+  document.addEventListener('fullscreenchange', () => immersive(!!document.fullscreenElement));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && document.body.classList.contains('immersive')) immersive(false);
+  });
+  mini.onclick = () => document.querySelector('#listen').click();
+  scenes.forEach(button => button.addEventListener('click', () => {
+    scene = Number(button.dataset.scene);
+    scenes.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    paint(!running);
+  }));
+  toggle.addEventListener('click', () => {
+    enabled = running = !running;
     sync();
-  }).observe(stage);
+  });
+  document.addEventListener('soundel-state', () => {
+    running = enabled && playback().state !== 'paused';
+    sync();
+  });
+  document.addEventListener('soundel-mix', () => { if (!running) paint(true); });
+  reduced.addEventListener('change', () => {
+    enabled = !reduced.matches;
+    running = enabled && playback().state !== 'paused';
+    sync();
+  });
+  document.addEventListener('visibilitychange', sync);
+  running = enabled && playback().state !== 'paused';
+  resize();
+  document.querySelector('.fallback').remove();
+  canvas.hidden = controls.hidden = false;
+  const observer = new ResizeObserver(resize);
+  observer.observe(stage);
+  observer.observe(dancer);
+  document.fonts.ready.then(resize);
   sync();
-})().catch(() => {
-  // The bundled GIF, installer and session builder also work without WebAssembly.
+}
+
+mount().catch(() => {
+  // The player and the bundled GIF remain available without WebAssembly.
 });

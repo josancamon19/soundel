@@ -4,90 +4,139 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090810">
-  <meta name="description" content="Install Soundel for Mac in one command. Pick a soundscape and a timer, then watch Claudia dance in your terminal. Works offline.">
-  <title>Soundel · Offline soundscapes for your terminal</title>
+  <meta name="description" content="Play Soundel in your browser. Switch between Focus, Reading, Relax and noise, tune your mix, and watch Claudia dance.">
+  <title>Soundel · Focus sounds</title>
   <link rel="icon" href="/claudia.gif">
   <link rel="preload" href="/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script src="/commands.js" defer></script>
-  <script src="/stage.js" defer></script>
+  <script type="module" src="/player.js"></script>
+  <script type="module" src="/stage.js"></script>
 </head>
 <body>
-  <header>
-    <div class="stage" role="img" aria-label="Claudia dancing against Soundel’s animated terminal background. Silent preview.">
-      <img class="fallback" src="/claudia.gif" width="92" height="108" alt="">
-      <canvas aria-hidden="true" hidden></canvas>
-    </div>
-    <div class="toolbar">
-      <div class="controls" hidden>
-        <button id="motion" type="button" aria-label="Pause animation" title="Pause animation">
-          <svg class="pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4v12m8-12v12" stroke-width="4"/></svg>
-          <svg class="play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z" fill="currentColor"/></svg>
+  <div class="stage" role="img" aria-label="Claudia on Soundel’s animated terminal background">
+    <canvas aria-hidden="true" hidden></canvas>
+  </div>
+  <header class="toolbar">
+    <div class="controls" hidden>
+      <button id="motion" type="button" aria-label="Pause animation" title="Pause animation">
+        <svg class="pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4v12m8-12v12" stroke-width="4"/></svg>
+        <svg class="play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z" fill="currentColor"/></svg>
+      </button>
+      <div class="scenes" role="group" aria-label="Animation background">
+        <button type="button" data-scene="1" aria-pressed="true" title="Grid">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zm10 0h6v6h-6zM2 12h6v6H2zm10 0h6v6h-6z"/></svg> <span>Grid</span>
         </button>
-        <div class="scenes" role="group" aria-label="Animation background">
-          <button type="button" data-scene="0" aria-pressed="true" title="Rings">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4"/></svg> <span>Rings</span>
+        <button type="button" data-scene="0" aria-pressed="false" title="Rings">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="4"/></svg> <span>Rings</span>
+        </button>
+        <button type="button" data-scene="2" aria-pressed="false" title="Waves">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 7q4-6 9 0t9 0M1 13q4-6 9 0t9 0"/></svg> <span>Waves</span>
+        </button>
+      </div>
+      <button id="expand" type="button" aria-label="Full screen" title="Full screen">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path class="enter" d="M2 8V2h6m4 0h6v6M2 12v6h6m4 0h6v-6"/><path class="leave" d="M8 2v6H2m10-6v6h6M2 12h6v6m4 0v-6h6"/></svg>
+      </button>
+    </div>
+    <button id="mini" type="button">Play sound</button>
+    <button data-dialog="download" class="install" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M2 13v4h16v-4"/></svg>
+      <span>Install<span class="mac"> for Mac</span></span>
+    </button>
+  </header>
+
+  <main>
+    <div id="dancer"><img class="fallback" src="/claudia.gif" width="92" height="108" alt="Claudia dancing"></div>
+    <h1><span>Soundel</span></h1>
+    <section class="player" aria-label="Soundel player">
+      <div class="modes" role="group" aria-label="Sound">
+        <button data-mode="focus" aria-pressed="true">Focus</button>
+        <button data-mode="reading" aria-pressed="false">Reading</button>
+        <button data-mode="relax" aria-pressed="false">Relax</button>
+        <button data-mode="noise" aria-pressed="false">Noise</button>
+      </div>
+      <div class="transport">
+        <time id="clock" aria-label="Elapsed time">00:00</time>
+        <div class="playback">
+          <button id="previous" aria-label="Previous sound" title="Previous sound (B)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3v16H5zm14 0v16L8 12z"/></svg>
           </button>
-          <button type="button" data-scene="1" aria-pressed="false" title="Grid">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zm10 0h6v6h-6zM2 12h6v6H2zm10 0h6v6h-6z"/></svg> <span>Grid</span>
+          <button id="listen" aria-label="Play" title="Play (Space)">
+            <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18l15-9z"/></svg>
+            <svg class="pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
           </button>
-          <button type="button" data-scene="2" aria-pressed="false" title="Waves">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 7q4-6 9 0t9 0M1 13q4-6 9 0t9 0"/></svg> <span>Waves</span>
+          <button id="next" aria-label="Next sound" title="Next sound (N)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-3v16h3zM5 4v16l11-8z"/></svg>
           </button>
         </div>
-      </div>
-      <a class="github" href="https://github.com/josancamon19/soundel">GitHub <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
-    </div>
-    <h1><span>Soundel</span></h1>
-    <p>Offline soundscapes for your terminal.</p>
-  </header>
-  <main>
-    <section aria-labelledby="install">
-      <div class="heading"><h2 id="install">Install for Mac</h2><a href="/install.sh">View installer</a></div>
-      <div class="command"><code>curl -fsSL https://soundel.web.app/<wbr>install.sh | sh</code><button type="button" aria-label="Copy Mac install command">Copy</button></div>
-      <p class="note">Paste into Terminal on macOS 13 or later. Works on Apple silicon and Intel.</p>
-      <details id="source">
-        <summary>Download or build from source</summary>
-        <p>The installer checks the <a href="/SHA256SUMS.txt">SHA-256 checksum</a> and puts Soundel in <code>~/.local/bin</code>. It leaves your shell settings alone.</p>
-        <p><a href="/soundel-mac.tar.gz" download>Download the universal Mac archive</a>. The binary is ad hoc signed and hasn’t been notarized by Apple.</p>
-        <p>To compile the <a href="https://github.com/josancamon19/soundel">source</a> with <a href="https://www.rust-lang.org/tools/install">Cargo</a>, run this command.</p>
-        <div class="command"><code>cargo install --locked --git https://github.com/<wbr>josancamon19/<wbr>soundel --root ~/.local</code><button type="button" aria-label="Copy Cargo install command">Copy</button></div>
-      </details>
-    </section>
-    <section aria-labelledby="start">
-      <h2 id="start">Start a session</h2>
-      <div class="options">
-        <label>Sound
-          <select id="mode">
-            <option value="focus" data-scene="0">Focus</option>
-            <option value="reading" data-scene="7">Reading</option>
-            <option value="study" data-scene="3">Study</option>
-            <option value="deep" data-scene="4">Deep</option>
-            <option value="noise --color brown" data-scene="5">Brown noise</option>
-            <option value="relax" data-scene="6">Relax</option>
-            <option value="tones" data-scene="8">Tones</option>
-            <option value="binaural" data-scene="9">Binaural</option>
-          </select>
-        </label>
-        <label>Duration
-          <select id="length">
-            <option value="--timer">25 min + 5 min break</option>
-            <option value="--for 15m">15 minutes</option>
-            <option value="--for 30m">30 minutes</option>
-            <option value="--for 1h">1 hour</option>
-            <option value="">Until I quit</option>
+        <label class="timer">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="11.5" r="7"/><path d="M7 1h6m-3 0v3m0 3v5l3 1"/></svg>
+          <span id="timerLabel">Timer</span>
+          <select id="timer" aria-label="Sleep timer">
+            <option value="0">No timer</option>
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="25">25 minutes</option>
+            <option value="30">30 minutes</option>
+            <option value="45">45 minutes</option>
+            <option value="60">1 hour</option>
           </select>
         </label>
       </div>
-      <div class="command"><code id="session" aria-live="polite">~/.local/bin/soundel focus --timer</code><button type="button" aria-label="Copy session command">Copy</button></div>
-      <p class="note">Run in a dark terminal at least 65 columns wide and 16 rows tall to see Claudia dance. Press <kbd>Space</kbd> to pause and <kbd>q</kbd> to quit.</p>
+      <p id="status" role="status"></p>
+      <div class="mix">
+        <label for="intensity">Intensity</label>
+        <input id="intensity" type="range" value="50" aria-describedby="intensityValue">
+        <output id="intensityValue" for="intensity">50%</output>
+        <label for="structure">Structure</label>
+        <input id="structure" type="range" value="50" aria-describedby="structureValue">
+        <output id="structureValue" for="structure">50%</output>
+        <label for="volume">Volume</label>
+        <input id="volume" type="range" value="65" aria-describedby="volumeValue">
+        <output id="volumeValue" for="volume">65%</output>
+      </div>
     </section>
+    <noscript>Enable JavaScript to listen, or <a href="/install.sh">view the Mac installer</a>.</noscript>
   </main>
+
   <footer>
-    <a href="https://github.com/josancamon19/soundel#readme">How Soundel works</a>
+    <button type="button" data-dialog="help">Controls</button>
+    <a href="https://github.com/josancamon19/soundel">GitHub ↗</a>
     <a href="https://github.com/josancamon19/soundel/blob/main/LICENSE">MIT license</a>
-    <a href="/THIRD-PARTY-NOTICES.txt">CLI notices</a>
-    <a href="/Inter-LICENSE.txt">Inter license</a>
   </footer>
+
+  <dialog id="help" aria-labelledby="helpTitle">
+    <form method="dialog"><button aria-label="Close controls">×</button></form>
+    <h2 id="helpTitle">Player controls</h2>
+    <p>Soundel plays loops recorded from the Mac app. Focus and Reading share a pulse. Switch between them to soften the lead or bring it back.</p>
+    <dl>
+      <dt>Play or pause</dt><dd><kbd>Space</kbd></dd>
+      <dt>Previous or next sound</dt><dd><kbd>B</kbd> <kbd>N</kbd></dd>
+      <dt>Focus or Reading</dt><dd><kbd>R</kbd></dd>
+      <dt>Intensity</dt><dd><kbd>↓</kbd> <kbd>↑</kbd></dd>
+      <dt>Structure or noise color</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>Volume</dt><dd><kbd>−</kbd> <kbd>+</kbd></dd>
+      <dt>Stop and reset the clock</dt><dd><kbd>Q</kbd></dd>
+    </dl>
+    <p>Intensity changes the brightness of the sound. Structure brings details forward or softens them. In Noise, slide from deep to blue noise. The timer fades the sound out at the end.</p>
+    <p>Choose Grid, Rings or Waves to change the background. The animation has its own pause button. Press <kbd>Esc</kbd> to leave full screen.</p>
+    <p><a href="https://github.com/josancamon19/soundel#readme">How Soundel works</a> · <a href="/Inter-LICENSE.txt">Inter license</a></p>
+  </dialog>
+
+  <dialog id="download" aria-labelledby="install">
+    <form method="dialog"><button aria-label="Close installer">×</button></form>
+    <h2 id="install">Install for Mac</h2>
+    <p>For offline playback and continuously generated soundscapes, paste this into Terminal on macOS 13 or later. Works on Apple silicon and Intel.</p>
+    <div class="command"><code>curl -fsSL https://soundel.web.app/<wbr>install.sh | sh</code><button type="button" aria-label="Copy Mac install command">Copy</button></div>
+    <p>Run <code>~/.local/bin/soundel</code> to start. Use a dark terminal at least 65 columns wide and 16 rows tall to see Claudia.</p>
+    <p><a href="/install.sh">View installer</a> · <a href="/THIRD-PARTY-NOTICES.txt">CLI notices</a></p>
+    <details id="source">
+      <summary>Download or build from source</summary>
+      <p>The installer checks the <a href="/SHA256SUMS.txt">SHA-256 checksum</a> and leaves your shell settings alone.</p>
+      <p><a href="/soundel-mac.tar.gz" download>Download the universal Mac archive</a>. The binary is ad hoc signed and hasn’t been notarized by Apple.</p>
+      <p>To compile the <a href="https://github.com/josancamon19/soundel">source</a> with <a href="https://www.rust-lang.org/tools/install">Cargo</a>, run this command.</p>
+      <div class="command"><code>cargo install --locked --git https://github.com/<wbr>josancamon19/<wbr>soundel --root ~/.local</code><button type="button" aria-label="Copy Cargo install command">Copy</button></div>
+    </details>
+  </dialog>
 </body>
 </html>

@@ -2,7 +2,9 @@
   <img src="assets/claudia.gif" width="92" height="108" alt="Claudia dancing">
 </p>
 
-Install Soundel on macOS 13 or later (Apple silicon and Intel).
+[Play Soundel in your browser](https://soundel.web.app/). Press Play for Focus, Reading, Relax or six colors of noise. The web player loops recordings from Soundel and lets you adjust intensity, structure, volume and a sleep timer.
+
+For offline playback and continuously generated soundscapes, install Soundel on macOS 13 or later (Apple silicon and Intel).
 
 ```sh
 curl -fsSL https://soundel.web.app/install.sh | sh
@@ -10,7 +12,7 @@ curl -fsSL https://soundel.web.app/install.sh | sh
 
 Run `~/.local/bin/soundel` to start. Use a dark terminal at least 65 columns wide and 16 rows tall to see Claudia and the animated background. Press **Space** to pause and **q** to quit.
 
-[Preview the scenes and build a session](https://soundel.web.app/) · [Read the installer](https://soundel.web.app/install.sh) · [Build from source](https://soundel.web.app/#source)
+[Read the installer](https://soundel.web.app/install.sh) · [Build from source](https://soundel.web.app/#source)
 
 The [installer](scripts/install.sh) checks the archive's SHA-256, installs a locally signed universal binary in `~/.local/bin` and puts license notices in `~/.local/share/soundel`. It leaves shell settings alone. The binary has not been notarized by Apple.
 
