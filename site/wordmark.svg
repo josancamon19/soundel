@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 58 10" fill-rule="evenodd">
+  <defs>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="#fffaff"/>
+      <stop offset="1" stop-color="#e1d2ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ice)" d="M1 0H8V1H9V3H7V2H2V4H8V5H9V9H8V10H1V9H0V7H2V8H7V6H1V5H0V1H1Z
+    M11 3H17V4H18V9H17V10H11V9H10V4H11ZM12 5V8H16V5Z
+    M19 3H21V8H25V3H27V10H20V9H19Z
+    M28 3H35V4H36V10H34V5H30V10H28Z
+    M43 0H45V10H38V9H37V4H38V3H43ZM39 5V8H43V5Z
+    M47 3H53V4H54V7H48V8H54V10H47V9H46V4H47ZM48 5V6H52V5Z
+    M55 0H57V8H58V10H56V9H55Z"/>
+</svg>

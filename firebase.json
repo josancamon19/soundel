@@ -1,19 +1,23 @@
 {
   "hosting": {
     "target": "soundel",
-    "public": "site",
+    "public": "target/hosting",
+    "predeploy": ["./scripts/build-site.sh"],
     "ignore": ["**/.*", "**/node_modules/**"],
     "headers": [
       {
         "source": "**",
         "headers": [
           { "key": "Cache-Control", "value": "public, no-cache" },
-          { "key": "Content-Security-Policy", "value": "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" },
+          { "key": "Content-Security-Policy", "value": "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" },
           { "key": "X-Content-Type-Options", "value": "nosniff" },
           { "key": "Referrer-Policy", "value": "no-referrer" },
           { "key": "Permissions-Policy", "value": "camera=(), geolocation=(), microphone=()" }
         ]
-      }
+      },
+      { "source": "/stage.wasm", "headers": [{ "key": "Content-Type", "value": "application/wasm" }] },
+      { "source": "/install.sh", "headers": [{ "key": "Content-Type", "value": "text/plain; charset=utf-8" }] },
+      { "source": "/soundel-mac.tar.gz", "headers": [{ "key": "Content-Type", "value": "application/octet-stream" }] }
     ]
   }
 }

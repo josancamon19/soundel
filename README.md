@@ -2,11 +2,17 @@
   <img src="assets/claudia.gif" width="92" height="108" alt="Claudia dancing">
 </p>
 
+Install Soundel on macOS 13 or later (Apple silicon and Intel).
+
 ```sh
-cargo install --git https://github.com/josancamon19/soundel --root ~/.local
+curl -fsSL https://soundel.web.app/install.sh | sh
 ```
 
-[Build a session command](https://soundel.web.app/)
+Run `~/.local/bin/soundel` to start. Use a dark terminal at least 65 columns wide and 16 rows tall to see Claudia and the animated background. Press **Space** to pause and **q** to quit.
+
+[Preview the scenes and build a session](https://soundel.web.app/) · [Read the installer](https://soundel.web.app/install.sh) · [Build from source](https://soundel.web.app/#source)
+
+The [installer](scripts/install.sh) checks the archive's SHA-256, installs a locally signed universal binary in `~/.local/bin` and puts license notices in `~/.local/share/soundel`. It leaves shell settings alone. The binary has not been notarized by Apple.
 
 <details>
 <summary>Research behind the sounds</summary>
@@ -27,4 +33,4 @@ Soundel uses a [standard measure of loudness](https://www.itu.int/rec/R-REC-BS.1
 
 ## License
 
-Soundel is available under the [MIT license](LICENSE).
+Soundel is available under the [MIT license](LICENSE). See the [third-party notices](https://soundel.web.app/THIRD-PARTY-NOTICES.txt) and [site build instructions](scripts/README.md).
