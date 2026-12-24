@@ -24,3 +24,7 @@ A bright hiss can sound louder than a low rumble at the same volume setting.
 Soundel uses a [standard measure of loudness](https://www.itu.int/rec/R-REC-BS.1770/en) to smooth the transition between them.
 
 </details>
+
+## License
+
+Soundel is available under the [MIT license](LICENSE).
