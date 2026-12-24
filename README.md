@@ -6,6 +6,8 @@
 cargo install --git https://github.com/josancamon19/soundel --root ~/.local
 ```
 
+[Build a session command](https://soundel.web.app/)
+
 <details>
 <summary>Research behind the sounds</summary>
 

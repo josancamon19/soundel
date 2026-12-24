@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Soundel generates offline soundscapes in your terminal. Install with Cargo and choose a focus, study or reading session.">
+  <title>Soundel · Offline soundscapes for your terminal</title>
+  <link rel="icon" href="/claudia.gif">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/commands.js" defer></script>
+</head>
+<body>
+  <nav><a href="https://github.com/josancamon19/soundel">GitHub ↗</a></nav>
+  <main>
+    <header>
+      <div class="stage" aria-hidden="true">
+        <div>▁▁▂▁▃▅▃▂▁▃▆▇▅▃▂▁▂▄▅▇▅▂▁</div>
+        <img width="92" height="108" src="/claudia.gif" alt="">
+        <div>▁▂▅▇▅▄▂▁▂▃▅▇▆▃▁▂▃▅▃▁▂▁▁</div>
+      </div>
+      <h1>Soundel</h1>
+      <p>Offline soundscapes for your terminal.<br>Choose a sound and set aside time to work.</p>
+    </header>
+    <section>
+      <h2>Install with <a href="https://www.rust-lang.org/tools/install">Cargo</a></h2>
+      <div class="command"><code>cargo install --git https://github.com/josancamon19/soundel --root ~/.local</code><button type="button">Copy</button></div>
+      <p class="note">Make sure <code>~/.local/bin</code> is on your <code>PATH</code>.</p>
+    </section>
+    <section>
+      <h2>Build a session command</h2>
+      <div class="options">
+        <label>Sound
+          <select id="mode">
+            <option value="focus">Focus</option>
+            <option value="reading">Reading</option>
+            <option value="study">Study</option>
+            <option value="deep">Deep</option>
+            <option value="noise --color brown">Brown noise</option>
+            <option value="relax">Relax</option>
+          </select>
+        </label>
+        <label>Duration
+          <select id="length">
+            <option value="--timer">25 min + 5 min break</option>
+            <option value="--for 15m">15 minutes</option>
+            <option value="--for 30m">30 minutes</option>
+            <option value="--for 1h">1 hour</option>
+            <option value="">Until I quit</option>
+          </select>
+        </label>
+      </div>
+      <div class="command"><code id="session" aria-live="polite">soundel focus --timer</code><button type="button">Copy</button></div>
+      <p class="note">Run this in your terminal. Use <kbd>Space</kbd> to pause and <kbd>q</kbd> to quit.</p>
+    </section>
+  </main>
+  <footer><a href="https://github.com/josancamon19/soundel#readme">How Soundel works</a></footer>
+</body>
+</html>
